@@ -20,10 +20,9 @@ game's own start keeps the 120 s limit.
  1 file changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
-index 5d9aa65..3c70168 100644
 --- a/src/hybrid/kytyGpuBridge.cpp
 +++ b/src/hybrid/kytyGpuBridge.cpp
-@@ -700,8 +700,14 @@ int ApiStartGraphics() {
+@@ -700,9 +700,15 @@ int ApiStartGraphics() {
  	g_renderer_thread = std::thread(RendererThread);
  	std::unique_lock lock(g_renderer_mutex);
  	const auto started = std::chrono::steady_clock::now();
@@ -39,6 +38,7 @@ index 5d9aa65..3c70168 100644
 +		Log(2, "start_graphics: Kyty's renderer did not come up within %lld s", static_cast<long long>(limit.count()));
  		return KYTY_GPU_E_STATE;
  	}
+ 	astro::trophies::StartRelay({g_host.user, g_host.fetch_trophy_unlock, g_host.trophy_package_path});
  	if (g_host.deliver_event != nullptr && !StartProxy()) {
 -- 
 2.56.1.windows.2

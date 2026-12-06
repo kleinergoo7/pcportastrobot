@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AstroHybrid contributors <noreply@localhost>
+Date: Sun, 6 Dec 2026 01:28:23 +0100
+Subject: [PATCH] fix(renderer): skip mesh draws when VK_EXT_mesh_shader is
+ unavailable
+
+Port of Jetsku/KytyPS5#126 onto u59-windows-20261024-int21 + AstroHybrid series.
+
+On GPUs without VK_EXT_mesh_shader (Polaris, RDNA1 and older) the draw path aborted with "this game draws with mesh (NGG) shaders". Games that emit such draws died at the splash screen instead of continuing.
+
+The caller (renderDraw) already drops a draw with no vertex program, so return empty programs instead of exiting, letting the serial and speculative paths skip the draw the same way. Warn once rather than per draw. The skip is gated on the advertised capability (mesh_shader_enabled), not on a device name; GPUs that support the extension keep the existing path.
+
+Verified against Astro Bot boot path on RADV POLARIS10 (RX 580): warning appears once, mesh draws are skipped, title and levels progress.
+---
+ .../host_gpu/renderer/pipeline/pipelineCache.cpp    | 13 +++++++++++++
+ src/graphics/presentation/window/vulkanWindow.cpp   |  4 ++--
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index e6a21a25..8e27a02e 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -6728,6 +6728,16 @@ PipelineCache::GraphicsPrograms PipelineCache::GetGraphicsPrograms(
+ 		vertex_params[0] = PrepareProgram(vertex_regs, context, user_config, vertex_info[0]);
+ 	}
+ 	const bool mesh_active = vertex_info[0].logical_stage == ShaderType::Mesh;
++	if (mesh_active && !m_graphics.mesh_shader_enabled) {
++		// No VK_EXT_mesh_shader (RDNA1/Polaris and older): skip the NGG draw instead of aborting.
++		// An empty GraphicsPrograms makes the caller drop the draw (renderDraw's !vertex[0] check).
++		static std::atomic_bool mesh_unsupported_warned {false};
++		if (!mesh_unsupported_warned.exchange(true, std::memory_order_relaxed)) {
++			std::printf("Warning: NGG/GS draw skipped: this GPU has no VK_EXT_mesh_shader\n");
++			std::fflush(stdout);
++		}
++		return {};
++	}
+ 	if (mesh_active) {
+ 		FinishMeshStage(m_graphics, vertex_info[0]);
+ 	}
+@@ -6818,6 +6828,9 @@ PipelineCache::SpeculativeResult PipelineCache::PrepareGraphicsProgramsSpeculati
+ 	if (read_failed()) {
+ 		return SpeculativeResult::ReadFailed;
+ 	}
++	if (vertex_info.logical_stage == ShaderType::Mesh && !m_graphics.mesh_shader_enabled) {
++		return SpeculativeResult::Ineligible; // serial path drops the draw (no mesh support)
++	}
+ 	if (vertex_info.logical_stage == ShaderType::Mesh) {
+ 		FinishMeshStage(m_graphics, vertex_info);
+ 	}
+diff --git a/src/graphics/presentation/window/vulkanWindow.cpp b/src/graphics/presentation/window/vulkanWindow.cpp
+index 4542a7bd..b9c30e5e 100644
+--- a/src/graphics/presentation/window/vulkanWindow.cpp
++++ b/src/graphics/presentation/window/vulkanWindow.cpp
+@@ -1065,8 +1065,8 @@ static vk::Device VulkanCreateDevice(GraphicContext& graphics,
+ 	if (!graphics.mesh_shader_enabled) {
+ 		// Not a reason to reject the device: games without mesh (NGG) shaders still run.
+ 		Log::WriteToConsoleAndLog(fmt::format(
+-		    "WARNING: the GPU \"{}\" has no mesh shaders ({}). Games that draw with mesh (NGG) "
+-		    "shaders stop at their first such draw; other games are not affected.\n",
++		    "WARNING: the GPU \"{}\" has no mesh shaders ({}). Mesh (NGG) draws in games that use "
++		    "them are skipped; other games are not affected.\n",
+ 		    graphics.GetPhysicalDeviceProperties().deviceName.data(),
+ 		    mesh_extension ? "VK_EXT_mesh_shader without the meshShader feature"
+ 		                   : "no VK_EXT_mesh_shader"));
+-- 
+2.56.1
+
