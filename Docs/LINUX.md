@@ -174,16 +174,58 @@ RADV. It is opt-in and off by default.
   The launcher checks for both `libamd_fidelityfx_loader_vk.so` and
   `libamd_fidelityfx_upscaler_vk.so` under `Build/RunHybrid/fsr4`. The provider
   checks GPU support and loads its assets when the game runs.
-- `ASTROHYBRID_FSR4_TARGET=1` asks the hook to clamp the game's dynamic scene
-  targets to 1920x1080. Measured on 2026-11-14: the title and menus clamp, but
-  gameplay floors at 2432, so FSR 4 runs at the game's own 1.15–1.58x sizes. The
-  launcher does not set it; forcing 1080 needs a deeper pass on the resolution
-  controller (see `Source/fsr4/README.md`).
+- `ASTROHYBRID_VIDEOOUT_1080P=1` (used by the launcher's 1080p option) selects
+  the game's native 1920x1080 video-out and temporal target. Combined with a
+  33pct internal variant it makes the guest render at 1280x720 and upscale to a
+  genuine 1920x1080 temporal target with FSR, with no image clamp or remap. See
+  [NATIVE_1080P_BREAKTHROUGH.md](NATIVE_1080P_BREAKTHROUGH.md). Without it the
+  game keeps its own dynamic output tier.
+- The legacy `ASTROHYBRID_FSR4_TARGET=1` image-clamp path is superseded by the
+  native target patch and is no longer needed.
 - Other switches: `ASTROHYBRID_FSR4_MV_SIGN`, `_PRE_EXPOSURE`, `_NEAR`/`_FAR`,
   `_SHARPEN`, `_PASSLOG`, `_ALLOW_1TO1` (see `Source/fsr4/README.md`).
 - Tested on the RX 9070 XT: stable images; Crash Site 60 s samples around
   53 FPS mean (56 median), roughly neutral against the game's own upscale because
   the scene is partly CPU-bound. The launcher option stays off by default.
+
+## Internal resolution variants
+
+Setup writes one executable per render scale. The size is derived from the game's
+128×72 render block and the percentage, so nothing is hand-written:
+
+| Variant suffix | Internal render | Typical use |
+|---|---|---|
+| `-25pct` / `-NonRT-25pct` | 576p (1024×576) | maximum performance |
+| `-33pct` / `-NonRT-33pct` | 720p (1280×720) | default FSR input, pairs with native 1080p output |
+| `-50pct` / `-NonRT-50pct` | 1080p (1920×1080) | 1:1, pairs with 4K two-step upscale |
+| `-67pct` / `-NonRT-67pct` | 1440p (2560×1440) | high internal resolution |
+
+`NonRT` is the faster non-tiled lighting variant. Old names such as
+`AstroBot-NonRT-720p` are **gone**; use `AstroBot-NonRT-33pct` instead. A launcher
+shortcut that still names `720p` must be updated.
+
+The native 1080p output path (`ASTROHYBRID_VIDEOOUT_1080P=1`) is independent of the
+internal scale: pick `-33pct` for 720p→1080p FSR, or `-25pct` for a larger upscale.
+
+## Performance defaults (Linux)
+
+The launcher sets these when it starts the game; all are environment overrides, so
+`KYTY_X=0` reverts one for a run:
+
+- Write tracking: `KYTY_UFFD_WP=1` (userfaultfd), `KYTY_FAST_BACKING_TRANSFERS=1`,
+  `KYTY_GUEST_BACKING_LAZY_COMMIT=1`, `KYTY_GUEST_BACKING_LAZY_ZERO=1`.
+  `KYTY_UFFD_WP` is marked experimental in the source; roll back with
+  `KYTY_UFFD_WP=0 KYTY_FAST_BACKING_TRANSFERS=0` if a title shows memory
+  corruption.
+- Windows: `KYTY_WRITE_FAULT_WINDOW_KB=64`, `KYTY_READBACK_SIDE_COPY_WINDOW_KB=256`,
+  `KYTY_READBACK_MERGE_GAP_KB=64`, `KYTY_READBACK_EAGER_WRITES=1`.
+- Warm-up caches: `KYTY_PROGRAM_CACHE=1`, `KYTY_SHADER_PRECOMPILE=1`,
+  `KYTY_PIPELINE_JOURNAL=1`, `KYTY_PIPELINE_PREWARM_COMPUTE=1`,
+  `KYTY_PIPELINE_PREFETCH=1`. The first run records, later runs benefit; set them
+  to `0` if a driver/codegen change makes the cache stale.
+
+These defaults were measured at 1280×720 with FSR 3.1.6: ~54 fps / 754 ms GPU
+versus the game's own TAA at ~48 fps / 899 ms.
 
 ## What is not in the Linux build
 

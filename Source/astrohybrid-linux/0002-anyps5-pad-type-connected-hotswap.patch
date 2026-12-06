@@ -1,0 +1,331 @@
+From 669c2f170a4745ba9ded41b11ba8c45fa03cd2ed Mon Sep 17 00:00:00 2001
+From: imnotsharingmyname <imnotsharingmyname@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 21:31:53 +0000
+Subject: [PATCH 1/3] linux: load the hybrid GPU module and stage APR reads
+
+---
+ core/libs/prx/libkernel/Apr/src/Apr.cpp       |  8 +--
+ .../prx/libkernel/DirectMemory/Export.cpp     | 64 ++++++++++++++++++-
+ 2 files changed, 65 insertions(+), 7 deletions(-)
+
+diff --git a/core/libs/prx/libkernel/Apr/src/Apr.cpp b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+index 5f6d5375af..63fc5fbd4b 100644
+--- a/core/libs/prx/libkernel/Apr/src/Apr.cpp
++++ b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+@@ -193,7 +193,8 @@ void _readFile(const Apr::ReadFileCommand& command) {
+     stream.seekg(static_cast<std::streamoff>(command.offset));
+     const GuestArena::HostWrite destination(reinterpret_cast<void*>(command.destination), command.size);
+     if (!destination.Open()) throw std::runtime_error("APR: the read destination of " + file.path.string() + " is not writable guest memory");
+-#ifdef _WIN32
++    // Read into a host buffer and copy in: a read(2) straight into a guest page that Kyty has
++    // write-protected returns EFAULT and sets badbit.  The memcpy triggers the fault handler.
+     std::vector<char> staging(static_cast<std::size_t>(std::min<std::uint64_t>(command.size, 64u * 1024u)));
+     std::uint64_t read = 0;
+     while (read < command.size) {
+@@ -205,11 +206,6 @@ void _readFile(const Apr::ReadFileCommand& command) {
+         if (stream.bad()) throw std::runtime_error("APR: read failed for " + file.path.string());
+         if (obtained != static_cast<std::uint64_t>(wanted)) break;
+     }
+-#else
+-    stream.read(reinterpret_cast<char*>(command.destination), static_cast<std::streamsize>(command.size));
+-    if (stream.bad()) throw std::runtime_error("APR: read failed for " + file.path.string());
+-    const auto read = static_cast<std::uint64_t>(stream.gcount());
+-#endif
+     if (read != command.size && (!stream.eof() || command.offset + read < std::filesystem::file_size(file.path))) throw std::runtime_error("APR: read of " + file.path.string() + " at offset " + std::to_string(command.offset) + " returned " + std::to_string(read) + " of " + std::to_string(command.size) + " bytes");
+     if (read != command.size) std::memset(reinterpret_cast<char*>(command.destination) + read, 0, static_cast<std::size_t>(command.size - read));
+ }
+diff --git a/core/libs/prx/libkernel/DirectMemory/Export.cpp b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+index 8ac62570a5..9dbb20ef11 100644
+--- a/core/libs/prx/libkernel/DirectMemory/Export.cpp
++++ b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+@@ -21,10 +21,13 @@
+ #include <windows.h>
+ #else
+ #include <cerrno>
++#include <dlfcn.h>
+ #include <fstream>
++#include <link.h>
+ #include <sstream>
+ #include <sys/mman.h>
+ #include <sys/resource.h>
++#include <unistd.h>
+ #ifdef __APPLE__
+ #include <mach/mach.h>
+ #include <mach/mach_vm.h>
+@@ -235,6 +238,50 @@ bool KytyGpuEngine() {
+     return enabled;
+ }
+ 
++#ifndef _WIN32
++const char* FindLoadedModule(const char* needle) {
++    struct State {
++        const char* needle;
++        const char* path;
++    } state {needle, nullptr};
++    dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
++        auto* state = static_cast<State*>(data);
++        if (info->dlpi_name != nullptr && info->dlpi_name[0] != '\0' &&
++            std::strstr(info->dlpi_name, state->needle) != nullptr) {
++            state->path = info->dlpi_name;
++            return 1;
++        }
++        return 0;
++    }, &state);
++    return state.path;
++}
++
++void* KytyGpuModule() {
++    static void* module = [] {
++        const char* env = std::getenv("KYTY_GPU_MODULE");
++        const char* candidates[] = {env, "./libs/libSceVideoOut.prx", "libs/libSceVideoOut.prx",
++                                    "./libs/libSceAgc.prx", "libs/libSceAgc.prx", "kyty_gpu.so",
++                                    "./libs/kyty_gpu.so", nullptr};
++        if (env != nullptr && env[0] != '\0') {
++            if (void* handle = dlopen(env, RTLD_NOW | RTLD_LOCAL)) return handle;
++        }
++        for (const char* needle: {"libSceVideoOut.prx", "libSceAgc.prx", "kyty_gpu.so"}) {
++            if (const char* path = FindLoadedModule(needle)) {
++                if (void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL)) return handle;
++                std::fprintf(stderr, "[gpu-engine] cannot open loaded %s: %s\n", path, dlerror());
++            }
++        }
++        for (const char** candidate = candidates; *candidate != nullptr; ++candidate) {
++            if (**candidate == '\0') continue;
++            if (void* handle = dlopen(*candidate, RTLD_NOW | RTLD_LOCAL)) return handle;
++            std::fprintf(stderr, "[gpu-engine] cannot load %s: %s\n", *candidate, dlerror());
++        }
++        return static_cast<void*>(nullptr);
++    }();
++    return module;
++}
++#endif
++
+ template <typename Function>
+ Function KytyGpuExport(const char* nid) {
+ #ifdef _WIN32
+@@ -245,7 +292,22 @@ Function KytyGpuExport(const char* nid) {
+     if (function == nullptr) throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.dll does not export ") + nid);
+     return reinterpret_cast<Function>(reinterpret_cast<void*>(function));
+ #else
+-    throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty is Windows only: ") + nid);
++    void* module = KytyGpuModule();
++    if (module == nullptr) {
++        const char* error = dlerror();
++        throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.so is not loadable: ") +
++                                 (error != nullptr ? error : "unknown error"));
++    }
++    using GetNidFn = void* (*)(const char*);
++    static const auto get_nid = reinterpret_cast<GetNidFn>(dlsym(module, "KytyGpuGetNid"));
++    if (get_nid == nullptr) {
++        throw std::runtime_error("APS5_GPU_ENGINE=kyty: kyty_gpu.so does not export KytyGpuGetNid");
++    }
++    void* function = get_nid(nid);
++    if (function == nullptr) {
++        throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.so has no NID ") + nid);
++    }
++    return reinterpret_cast<Function>(function);
+ #endif
+ }
+ 
+-- 
+2.56.1
+
+
+From 27c41c96a2723be48a140e165a1645d2f180497b Mon Sep 17 00:00:00 2001
+From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 15:51:00 +0100
+Subject: [PATCH 2/3] pad: report DualShock 4 vs DualSense; gate DS4 audio
+ haptics
+
+scePadGetControllerType / scePadGetInfo now report the real device kind published by
+the hybrid relay (2 = DualShock 4) instead of always DualSense. Pad::GetDeviceKind
+exposes it, the hybrid host copies device_kind, and DS4 slots no longer store or merge
+DualSense audio haptics into the rumble motors.
+---
+ core/libs/prx/libAstroHybridHost/Export.cpp   |  5 +++--
+ core/libs/prx/libScePad/Export.cpp            | 10 +++++++---
+ core/libs/prx/libScePad/include/Pad.hpp       |  1 +
+ core/libs/prx/libScePad/include/PadState.hpp  |  1 +
+ core/libs/prx/libScePad/src/PadState.cpp      |  7 +++++++
+ core/libs/prx/libSceVideoOut/src/PadInput.cpp |  8 +++++---
+ 6 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/core/libs/prx/libAstroHybridHost/Export.cpp b/core/libs/prx/libAstroHybridHost/Export.cpp
+index 4bada77cc2..2a4626b60f 100644
+--- a/core/libs/prx/libAstroHybridHost/Export.cpp
++++ b/core/libs/prx/libAstroHybridHost/Export.cpp
+@@ -23,7 +23,7 @@
+ 
+ namespace {
+ 
+-constexpr std::uint32_t KytyGpuAbiVersion = (1u << 16u) | 6u;
++constexpr std::uint32_t KytyGpuAbiVersion = (1u << 16u) | 7u;
+ 
+ struct PadTouch {
+     std::uint16_t x;
+@@ -39,7 +39,7 @@ struct PadState {
+     std::uint8_t l2;
+     std::uint8_t r2;
+     std::uint8_t connected;
+-    std::uint8_t reserved;
++    std::uint8_t device_kind;
+     PadTouch touch[2];
+ };
+ 
+@@ -213,6 +213,7 @@ void PublishPad(void*, int port, const PadState* state) {
+     for (std::size_t i = 0; i < input.sticks.size(); ++i) input.sticks[i] = state->sticks[i];
+     input.analogButtonsL2 = state->l2;
+     input.analogButtonsR2 = state->r2;
++    input.deviceKind = state->device_kind;
+     for (std::size_t i = 0; i < input.touch.size(); ++i) {
+         input.touch[i].active = state->touch[i].active != 0;
+         input.touch[i].x = state->touch[i].x;
+diff --git a/core/libs/prx/libScePad/Export.cpp b/core/libs/prx/libScePad/Export.cpp
+index 293ca10f0a..a86832f8e3 100644
+--- a/core/libs/prx/libScePad/Export.cpp
++++ b/core/libs/prx/libScePad/Export.cpp
+@@ -204,7 +204,7 @@ int APS5_VABI scePadGetInfo_nid_postfix(PadInfo* info) {
+    PadInfo::PadTypeInfo& slot = info->padTypeInfo[count];
+    slot.connectPort = static_cast<std::uint8_t>(port);
+    slot.status = 1;
+-   slot.deviceType = PAD_DEVICE_TYPE_DUAL_SENSE;
++   slot.deviceType = Pad::GetDeviceKind(port) == 2 ? PAD_DEVICE_TYPE_DUAL_SHOCK_4 : PAD_DEVICE_TYPE_DUAL_SENSE;
+    slot.connectType = PAD_CONNECT_TYPE_BLUETOOTH;
+    std::uint8_t mac[6];
+    std::memcpy(mac, PAD_BD_ADDRESS, sizeof(mac));
+@@ -217,7 +217,7 @@ int APS5_VABI scePadGetInfo_nid_postfix(PadInfo* info) {
+   PadInfo::PadTypeInfo& slot = info->padTypeInfo[0];
+   slot.connectPort = 0;
+   slot.status = 1;
+-  slot.deviceType = PAD_DEVICE_TYPE_DUAL_SENSE;
++  slot.deviceType = Pad::GetDeviceKind(0) == 2 ? PAD_DEVICE_TYPE_DUAL_SHOCK_4 : PAD_DEVICE_TYPE_DUAL_SENSE;
+   slot.connectType = PAD_CONNECT_TYPE_BLUETOOTH;
+   std::memcpy(slot.bluetoothMacAddress, PAD_BD_ADDRESS, sizeof(slot.bluetoothMacAddress));
+   count = 1;
+@@ -642,7 +642,11 @@ int APS5_VABI scePadGetControllerType(std::int32_t handle, std::int32_t* type) {
+     if (!Pad::IsInitialized()) return PAD_ERROR_NOT_INITIALIZED;
+     if (type == nullptr) return PAD_ERROR_INVALID_ARG;
+     if (!KnownHandle(handle)) return PAD_ERROR_INVALID_HANDLE;
+-    *type = SpecialHandle(handle) ? PAD_CONTROLLER_TYPE_UNKNOWN : PAD_CONTROLLER_TYPE_DUAL_SENSE;
++    if (SpecialHandle(handle)) {
++        *type = PAD_CONTROLLER_TYPE_UNKNOWN;
++        return PAD_OK;
++    }
++    *type = Pad::GetDeviceKind(PortOf(handle)) == 2 ? PAD_CONTROLLER_TYPE_DUAL_SHOCK_4 : PAD_CONTROLLER_TYPE_DUAL_SENSE;
+     return PAD_OK;
+ }
+ 
+diff --git a/core/libs/prx/libScePad/include/Pad.hpp b/core/libs/prx/libScePad/include/Pad.hpp
+index 49154aa264..a0212c8b7a 100644
+--- a/core/libs/prx/libScePad/include/Pad.hpp
++++ b/core/libs/prx/libScePad/include/Pad.hpp
+@@ -30,6 +30,7 @@ constexpr int PAD_DEVICE_TYPE_DUAL_SENSE = 3;
+ constexpr int PAD_DEVICE_TYPE_DUAL_SENSE_EDGE = 4;
+ 
+ constexpr int PAD_CONTROLLER_TYPE_UNKNOWN = 0;
++constexpr int PAD_CONTROLLER_TYPE_DUAL_SHOCK_4 = 1;
+ constexpr int PAD_CONTROLLER_TYPE_DUAL_SENSE = 2;
+ 
+ constexpr int PAD_CONNECT_TYPE_UNREGISTERED = 0;
+diff --git a/core/libs/prx/libScePad/include/PadState.hpp b/core/libs/prx/libScePad/include/PadState.hpp
+index 69719c9ad7..2e9412e2af 100644
+--- a/core/libs/prx/libScePad/include/PadState.hpp
++++ b/core/libs/prx/libScePad/include/PadState.hpp
+@@ -79,6 +79,7 @@ void SetAngularVelocityDeadband(int port, bool enabled);
+ void SetAngularVelocityDeadband(bool enabled);
+ void SetConnected(int port, bool connected);
+ bool IsConnected(int port);
++int GetDeviceKind(int port);
+ }
+ 
+ extern "C" void PadPublishInput_nid_postfix(const PadInputState& input);
+diff --git a/core/libs/prx/libScePad/src/PadState.cpp b/core/libs/prx/libScePad/src/PadState.cpp
+index 0f300270d0..57f95a05dc 100644
+--- a/core/libs/prx/libScePad/src/PadState.cpp
++++ b/core/libs/prx/libScePad/src/PadState.cpp
+@@ -516,6 +516,12 @@ bool Pad::IsConnected(int port) {
+     return slots[port].connected;
+ }
+ 
++int Pad::GetDeviceKind(int port) {
++    if (port < 0 || port >= PAD_MAX_CONTROLLERS) return 0;
++    std::lock_guard lock(stateMutex);
++    return slots[port].state.deviceKind;
++}
++
+ extern "C" void PadPublishInputForPort_nid_postfix(int port, const PadInputState& input) {
+     if (port < 0 || port >= PAD_MAX_CONTROLLERS) return;
+     std::lock_guard lock(stateMutex);
+@@ -572,6 +578,7 @@ extern "C" bool PadFetchOutput_nid_postfix(std::uint32_t* seenSequence, PadOutpu
+ extern "C" void PadSubmitAudioHapticsForPort_nid_postfix(int port, std::uint8_t large, std::uint8_t small) {
+     if (port < 0 || port >= PAD_MAX_CONTROLLERS) return;
+     std::lock_guard lock(stateMutex);
++    if (slots[port].state.deviceKind == 2) return;
+     if (large == 0 && small == 0) return;
+     const auto now = std::chrono::steady_clock::now();
+     auto& slot = slots[port];
+diff --git a/core/libs/prx/libSceVideoOut/src/PadInput.cpp b/core/libs/prx/libSceVideoOut/src/PadInput.cpp
+index 0732ce837d..5fd7ccd56e 100644
+--- a/core/libs/prx/libSceVideoOut/src/PadInput.cpp
++++ b/core/libs/prx/libSceVideoOut/src/PadInput.cpp
+@@ -122,9 +122,11 @@ void PadInput::applyOutput() {
+         SDL_GameController* controller = slots[slot].controller;
+         if (controller == nullptr) continue;
+         const auto now = std::chrono::steady_clock::now();
+-        const bool isPs5 = SDL_GameControllerGetType(controller) == SDL_CONTROLLER_TYPE_PS5;
+-        const auto large = std::max(slots[slot].outputState.vibrationLarge, slots[slot].outputState.audioVibrationLarge);
+-        const auto small = std::max(slots[slot].outputState.vibrationSmall, slots[slot].outputState.audioVibrationSmall);
++        const SDL_GameControllerType controllerType = SDL_GameControllerGetType(controller);
++        const bool isPs5 = controllerType == SDL_CONTROLLER_TYPE_PS5;
++        const bool isPs4 = controllerType == SDL_CONTROLLER_TYPE_PS4;
++        const auto large = isPs4 ? slots[slot].outputState.vibrationLarge : std::max(slots[slot].outputState.vibrationLarge, slots[slot].outputState.audioVibrationLarge);
++        const auto small = isPs4 ? slots[slot].outputState.vibrationSmall : std::max(slots[slot].outputState.vibrationSmall, slots[slot].outputState.audioVibrationSmall);
+         const bool rumbling = large != 0 || small != 0;
+         const bool triggerRumble = slots[slot].outputState.trigger[0].fallback != 0 || slots[slot].outputState.trigger[1].fallback != 0;
+         if (SDL_GameControllerHasLED(controller) == SDL_TRUE) {
+-- 
+2.56.1
+
+
+From 9b177a7e2d8ac6f6c4cf1d6f2d1580777356abe5 Mon Sep 17 00:00:00 2001
+From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 17:18:08 +0100
+Subject: [PATCH 3/3] pad: forward connected state from the hybrid relay
+
+PublishPad now calls PadSetPortConnected on a connected change, so a disconnected DS4/DualSense
+port is reported to the game and reconnect transitions are visible (hot-swap).
+---
+ core/libs/prx/libAstroHybridHost/Export.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/core/libs/prx/libAstroHybridHost/Export.cpp b/core/libs/prx/libAstroHybridHost/Export.cpp
+index 2a4626b60f..bd447ed322 100644
+--- a/core/libs/prx/libAstroHybridHost/Export.cpp
++++ b/core/libs/prx/libAstroHybridHost/Export.cpp
+@@ -192,6 +192,8 @@ int DonateGuestRange(void*, std::uint64_t size, std::uint64_t* base) {
+ constexpr int MotionPorts = 4;
+ std::array<PadMotion, MotionPorts> g_padMotion{};
+ std::array<std::atomic<bool>, MotionPorts> g_padMotionValid{};
++std::mutex g_padConnectedMutex;
++std::array<int, MotionPorts> g_padConnected {-1, -1, -1, -1};
+ 
+ void PublishPadMotion(void*, int port, const PadMotion* motion) {
+     if (motion == nullptr || port < 0 || port >= MotionPorts) return;
+@@ -201,6 +203,14 @@ void PublishPadMotion(void*, int port, const PadMotion* motion) {
+ 
+ void PublishPad(void*, int port, const PadState* state) {
+     if (state == nullptr) return;
++    if (port >= 0 && port < MotionPorts) {
++        const bool connected = state->connected != 0;
++        std::lock_guard lock(g_padConnectedMutex);
++        if (g_padConnected[port] != (connected ? 1 : 0)) {
++            g_padConnected[port] = connected ? 1 : 0;
++            PadSetPortConnected_nid_postfix(port, connected);
++        }
++    }
+     PadInputState input{};
+     if (port >= 0 && port < MotionPorts && g_padMotionValid[port].load(std::memory_order_acquire)) {
+         input.hasMotion = true;
+-- 
+2.56.1
+

@@ -112,6 +112,36 @@ class InternalSizeTests(unittest.TestCase):
             self.assertNotIn(bytes.fromhex(patch_game.FIXED_OUTPUT_TIER[1]), out)
             self.assertIn(bytes.fromhex(patch_game.FIXED_OUTPUT_TIER[2]), out)
 
+    def test_final_render_target_immediates_use_computed_output(self):
+        """The final builder immediates (native temporal target) must be the computed output."""
+        width = patch_game.OUTPUT_WIDTH
+        height = patch_game.OUTPUT_HEIGHT
+        width_sig = bytes.fromhex("80b85001000000b8000f0000c5f81185")
+        height_sig = bytes.fromhex("bb80090000b970080000488d35ed37d4")
+        for scale in patch_game.INTERNAL_SCALES:
+            with self.subTest(scale=scale):
+                patches = {name: (orig, new) for name, orig, new in
+                           patch_game.internal_size_patches(scale)}
+                name_w = f"{scale}pct final render target width -> {width}"
+                name_h = f"{scale}pct final render target height -> {height}"
+                self.assertIn(name_w, patches)
+                self.assertIn(name_h, patches)
+                orig_w, new_w = patches[name_w]
+                orig_h, new_h = patches[name_h]
+                self.assertEqual(orig_w, width_sig)
+                self.assertEqual(orig_h, height_sig)
+                self.assertEqual(len(new_w), len(orig_w))
+                self.assertEqual(len(new_h), len(orig_h))
+                self.assertNotIn(width_sig, new_w)
+                self.assertNotIn(height_sig, new_h)
+                self.assertEqual(struct.unpack_from("<I", new_w, 8)[0], width)
+                self.assertEqual(struct.unpack_from("<I", new_h, 6)[0], height)
+                # Signatures are unique in the binary: the patch the setup applies
+                # (apply_all) would abort on a different match count.
+                blob, _sites = synthetic_blob()
+                self.assertEqual(blob.count(width_sig), 1)
+                self.assertEqual(blob.count(height_sig), 1)
+
     def test_count_mismatch_is_rejected(self):
         blob = bytearray(b"\x00" * 1024)
         self.assertFalse(patch_game.check_internal_size_counts(blob, "empty"))
