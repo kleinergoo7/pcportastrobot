@@ -23,8 +23,98 @@ RUN = BUILD / "Run"
 RUN_HYBRID = BUILD / "RunHybrid"
 ELF_INPUT = BUILD / "elf-input"
 GAME = ROOT / "Game" / "PPSA21567-app"
+ZAR_SOURCE = BUILD / "ZarSource"
+ZAR_TOOL = BUILD / "zar-tool" / "zar-tool"
 TITLE_ID = "PPSA21567"
 TESTED_VERSION = "01.019.000"
+
+
+def normalize_archive_arg(path: str) -> str:
+    return path.strip().strip('"').strip("'")
+
+
+def is_archive_path(path: str) -> bool:
+    return normalize_archive_arg(path).lower().endswith(".zar")
+
+
+def ensure_zar_tool() -> Path:
+    if ZAR_TOOL.is_file():
+        return ZAR_TOOL
+    script = ROOT / "Tools" / "linux" / "build-zar-tool.sh"
+    if not script.is_file():
+        fail(f"zar-tool is missing at {ZAR_TOOL} and {script} was not found")
+    log("== building zar-tool")
+    subprocess.run(["bash", str(script)], check=True)
+    if not ZAR_TOOL.is_file():
+        fail(f"zar-tool build did not produce {ZAR_TOOL}")
+    return ZAR_TOOL
+
+
+def zar_validate(archive: Path) -> dict:
+    tool = ensure_zar_tool()
+    process = subprocess.Popen([str(tool), "validate", str(archive)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    info: dict = {}
+    assert process.stdout is not None
+    for line in process.stdout:
+        line = line.rstrip()
+        if line.startswith("PROGRESS"):
+            log(f"== {line}")
+        elif "=" in line and not line.startswith(" "):
+            key, _, value = line.partition("=")
+            info[key.strip()] = value.strip()
+        else:
+            log(f"== zar-tool: {line}")
+    if process.wait() != 0:
+        fail(f"ZArchive validation failed for {archive} (see zar-tool output above)")
+    if info.get("RESULT") != "VALID":
+        fail(f"ZArchive validation failed for {archive}: unexpected zar-tool result")
+    return info
+
+
+def materialize_archive(archive: Path) -> Path:
+    tool = ensure_zar_tool()
+    out = ZAR_SOURCE
+    if archive.resolve() == out.resolve() or out.resolve() in archive.resolve().parents:
+        fail("The source archive cannot be inside the generated setup directory.")
+    log(f"== extracting startup files from {archive.name} (data/ stays in the archive)")
+    subprocess.run([str(tool), "materialize", str(archive), str(out)], check=True)
+    return out
+
+
+def place_sibling_zar(run: Path, archive: Path) -> None:
+    target = run / "app0.zar"
+    if target.is_symlink() or target.is_file():
+        try:
+            if target.is_symlink() and Path(os.readlink(target)) == archive:
+                return
+        except OSError:
+            pass
+        target.unlink(missing_ok=True)
+    elif target.is_dir():
+        shutil.rmtree(target)
+    try:
+        target.symlink_to(archive)
+    except OSError:
+        shutil.copy2(archive, target)
+    log(f"== {target.relative_to(ROOT)} streams game data from {archive} (not copied)")
+
+
+def resolve_game_source(raw: str) -> tuple[Path, Path | None]:
+    """Accept an extracted folder (existing behavior) or a standalone .zar.
+
+    Returns (game_dir_for_unwrap_relink, archive_path_or_None). The archive is
+    only read; startup files are materialized while data/ stays archived.
+    """
+    text = normalize_archive_arg(raw)
+    candidate = Path(text).expanduser()
+    if candidate.is_file() and is_archive_path(text):
+        archive = candidate.resolve()
+        info = zar_validate(archive)
+        log(f"== {info.get('TITLE_ID', TITLE_ID)} {info.get('VERSION', 'unknown version')} at {archive} "
+            f"(eboot {info.get('EBOOT_SIZE', '?')} bytes, required {info.get('REQUIRED_BYTES', '?')} bytes)")
+        return materialize_archive(archive), archive
+    return Path(raw).expanduser().resolve(), None
 
 
 def log(message: str) -> None:
@@ -194,7 +284,12 @@ def relink(game: Path, run: Path, hybrid: bool) -> None:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    validate_game(Path(args.game))
+    text = normalize_archive_arg(args.game)
+    candidate = Path(text).expanduser()
+    if candidate.is_file() and is_archive_path(text):
+        zar_validate(candidate.resolve())
+    else:
+        validate_game(Path(args.game))
     find_relinker()
     find_libs()
     log(f"== relinker: {find_relinker()}")
@@ -203,8 +298,10 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    game = Path(args.game).expanduser().resolve()
+    game, archive = resolve_game_source(args.game)
     param = validate_game(game)
+    if archive is not None:
+        log(f"== setup from {archive.name}: startup files materialized, data streams from the archive")
     if args.hybrid:
         if not (RUN / "AstroBot").is_file():
             fail("Build/Run/AstroBot is missing; run 'setup' without --hybrid first")
@@ -218,6 +315,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
     else:
         unwrap(game)
         relink(game, RUN, False)
+    if archive is not None:
+        place_sibling_zar(RUN, archive)
+        if args.hybrid and RUN_HYBRID.is_dir():
+            place_sibling_zar(RUN_HYBRID, archive)
     log(f"== done ({param.get('contentVersion', 'unknown')})")
     return 0
 
@@ -293,7 +394,9 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--game", default=str(GAME), help="extracted PPSA21567-app folder")
+    parser.add_argument("--game", default=str(GAME),
+                        help="extracted PPSA21567-app folder or standalone .zar (startup files are "
+                             "extracted, data/ streams from the archive)")
     parser.add_argument("--hybrid", action="store_true", help="use the Kyty bridge runtime")
 
 
