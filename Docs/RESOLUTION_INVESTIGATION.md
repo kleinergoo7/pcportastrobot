@@ -461,7 +461,7 @@ Game patches / tooling (repo `pcportastrobot`):
 - `Tools/linux/patch_game.py` — tier tables, float/uint16 tables, size loads, `movabs` seed.
 - `Tools/linux/astrohybrid.py` — setup/run plumbing (`--game .zar`, env).
 - `Tools/linux/summarize_resolution.py` — extracts resolutions + upscaler from logs.
-- `Tests/test_linux_720p.py` — patch contract tests (5 tests, green).
+- `Tests/test_internal_size.py` — patch contract tests (5 tests, green).
 
 Emulator (`Tools/KytyPS5-jetsku`, branch `fsr-hook-rebased`):
 

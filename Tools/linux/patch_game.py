@@ -8,14 +8,15 @@ ELF, so the launcher can select a variant instead of exposing dead switches.
 Variants (only those whose patches matched are written):
   AstroBot                          base
   AstroBot-NonRT                    faster lighting (non-tiled renderer)
-  AstroBot-Ultrawide                21:9 render aspect
+  AstroBot-Ultrawide                wider-than-16:9 render aspect
   AstroBot-NonRT-Ultrawide
   AstroBot-NonRT-SoftAssert         soft command-buffer assert
   AstroBot-NonRT-Ultrawide-SoftAssert
-  AstroBot-720p                     real 720p render (all DRS tiers rewritten)
-  AstroBot-NonRT-720p               faster lighting + real 720p render
-  AstroBot-504p                     real 504p render (all DRS tiers rewritten)
-  AstroBot-NonRT-504p               faster lighting + real 504p render
+  AstroBot-25pct / AstroBot-NonRT-25pct    internal render at 25% of the reference
+  AstroBot-33pct / AstroBot-NonRT-33pct    internal render at 33% of the reference
+  AstroBot-50pct / AstroBot-NonRT-50pct    internal render at 50% of the reference
+  AstroBot-67pct / AstroBot-NonRT-67pct    internal render at 67% of the reference
+  (sizes are derived from render-scale percentages; see internal_size())
 
 Usage: patch_game.py --run Build/RunHybrid [--patches Source/game-patches]
 """
@@ -31,41 +32,57 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Internal render sizes are derived from the game's render-scale block: 128x72
+# pixels (16:9, and 64x8-aligned). The reference output is BLOCKS_AT_REFERENCE
+# blocks wide, and a scale percentage rounds to the nearest block, so no
+# resolution is hand-written.
+# Ported from AstroHybrid.App RenderResolutionPatcher.InternalSizeSites (PR #231):
+# the 6 signatures, match counts and immediate slots are verified in the ELF.
+BLOCK_WIDTH = 128
+BLOCK_HEIGHT = 72
+BLOCKS_AT_REFERENCE = 30  # reference width / BLOCK_WIDTH
+
+
+def internal_size(percent: int) -> tuple[int, int]:
+    """Block-aligned internal size for a percentage of the reference output."""
+    blocks = (percent * BLOCKS_AT_REFERENCE + 50) // 100
+    return BLOCK_WIDTH * blocks, BLOCK_HEIGHT * blocks
+
+
+REFERENCE_WIDTH, REFERENCE_HEIGHT = internal_size(100)
+EMBED_OUTPUT_SCALE = 50
+OUTPUT_WIDTH, OUTPUT_HEIGHT = internal_size(EMBED_OUTPUT_SCALE)
+DEFAULT_SCALE = 33
+
+# The game's original DRS tiers as block counts (width and height blocks are equal
+# because a block is 16:9), derived from GAME_TIER_BLOCKS.
+GAME_TIER_BLOCKS = (15, 19, 19, 26, 30)
+
+# Internal variants, derived from render-scale percentages of the reference output.
+INTERNAL_SCALES = (25, 33, 50, 67)
+INTERNAL_VARIANTS = tuple((scale, *internal_size(scale)) for scale in INTERNAL_SCALES)
+
 GENERATED_VARIANTS = (
     "AstroBot-NonRT",
     "AstroBot-Ultrawide",
     "AstroBot-NonRT-Ultrawide",
     "AstroBot-NonRT-SoftAssert",
     "AstroBot-NonRT-Ultrawide-SoftAssert",
-    "AstroBot-720p",
-    "AstroBot-NonRT-720p",
-    "AstroBot-504p",
-    "AstroBot-NonRT-504p",
+    *(f"AstroBot-{scale}pct" for scale in INTERNAL_SCALES),
+    *(f"AstroBot-NonRT-{scale}pct" for scale in INTERNAL_SCALES),
 )
 
-# Real 720p render: rewrite every DRS tier's dimensions to 1280x720.
-# 504p (896x504) is the same mechanism one step down: the largest 16:9 size
-# below 720p that keeps the game's 64x8 block alignment (896/64=14, 504/8=63;
-# exact 960x540 is not 8-aligned and is not offered).
-# Ported from AstroHybrid.App RenderResolutionPatcher.InternalSizeSites (PR #231):
-# the same 6 signatures, match counts and immediate slots, verified present in
-# the Linux relinked ELF. 1280x720 satisfies the game's 64x8 block alignment.
-# Rewriting all tiers (instead of the DRS index) means any tier the game picks
-# renders at 720p; the temporal output/history stay under the game's control.
-TIER720P_WIDTH = 1280
-TIER720P_HEIGHT = 720
-TIER504P_WIDTH = 896
-TIER504P_HEIGHT = 504
-# Upstream "Fixed 4K" (RenderResolutionPatcher.Fixed4KSites): pin the game's published
-# render tier to 4, which keeps the 4K output/allocation and stops dynamic-resolution
-# tier flapping (the 2432x1368/3328x1872 tiers). Combined with the 720p internal-size
-# rewrite, the scene renders at 1280x720 and the temporal target stays a single 4K tier.
-FIXED4K = (
-    "fixed 4K output tier selection",
+# Upstream "fixed output tier" (RenderResolutionPatcher fixed output tier sites): pin
+# the game's published render tier to 4, which keeps the reference output/allocation and
+# stops dynamic-resolution tier flapping between the upper tiers. Combined with the
+# internal-size rewrite, the scene renders at the derived size while the temporal
+# target stays a single output tier.
+FIXED_OUTPUT_TIER = (
+    "fixed output tier selection",
     "80B8D58A30000074108B80B093300039C80F846FFDFFFFEB0E8B83F023000039C8",
     "80B8D58A300000EB108B80B093300039C80F846FFDFFFFEB0EB8040000009039C8",
 )
-TIER720P_SITES = (
+INTERNAL_SIZE_SITES = (
     # (name, signature hex, expected matches, width slots, height slots)
     ("return switch cases 0, 3 and 4",
      "C70780070000C70638040000C3C707000D0000C70650070000C3C707000F0000C70670080000C3",
@@ -88,61 +105,61 @@ TIER720P_SITES = (
 )
 
 
-def tier720p_patches(width: int = TIER720P_WIDTH,
-                     height: int = TIER720P_HEIGHT) -> list[tuple[str, bytes, bytes]]:
-    """Build the (name, original, patched) tier rewrites for a target size."""
+def internal_size_patches(scale: int = DEFAULT_SCALE,
+                          fixed_output_tier: bool = False) -> list[tuple[str, bytes, bytes]]:
+    """Build the (name, original, patched) tier rewrites for a target scale."""
+    width, height = internal_size(scale)
     patches: list[tuple[str, bytes, bytes]] = []
-    for name, hex_sig, _count, w_slots, h_slots in TIER720P_SITES:
+    for name, hex_sig, _count, w_slots, h_slots in INTERNAL_SIZE_SITES:
         original = bytes.fromhex(hex_sig)
         patched = bytearray(original)
         for slot in w_slots:
             patched[slot:slot + 4] = width.to_bytes(4, "little")
         for slot in h_slots:
             patched[slot:slot + 4] = height.to_bytes(4, "little")
-        patches.append((f"720p {name}", original, bytes(patched)))
-    # The game keeps a second, FLOAT copy of the tier widths (1920/2432/2432/3328/3840)
-    # that drives the temporal-upscale OUTPUT size; the integer tables above only drive
-    # the render input. Rewriting every float entry to 1920.0 pins the output to
-    # 1920x1080 (heights are width*9/16), so the upscale target stops being 1368p/4K.
-    float_orig = struct.pack("<5f", 1920.0, 2432.0, 2432.0, 3328.0, 3840.0)
-    float_patch = struct.pack("<5f", 1920.0, 1920.0, 1920.0, 1920.0, 1920.0)
-    patches.append(("output 1080p (float tier widths)", float_orig, float_patch))
-    # The renderer's base output resolution, as a float (w,h) pair; unique in the
-    # binary. This is what the temporal upscale targets before DRS scales it, so
-    # rewriting it to 1920x1080 pins the whole output chain to 1080p.
-    out_orig = struct.pack("<2f", 3840.0, 2160.0)
-    out_patch = struct.pack("<2f", 1920.0, 1080.0)
-    patches.append(("output base resolution 4K->1080p (float w,h)", out_orig, out_patch))
+        patches.append((f"{scale}pct {name}", original, bytes(patched)))
+    # The game keeps a FLOAT copy of the tier widths that drives the temporal output;
+    # the integer tables above only drive the render input. Derive the original values
+    # from the block counts and pin every entry to the output size.
+    tier_widths = [BLOCK_WIDTH * blocks for blocks in GAME_TIER_BLOCKS]
+    tier_heights = [BLOCK_HEIGHT * blocks for blocks in GAME_TIER_BLOCKS]
+    float_orig = struct.pack("<5f", *[float(w) for w in tier_widths])
+    float_patch = struct.pack("<5f", *[float(OUTPUT_WIDTH)] * 5)
+    patches.append((f"{scale}pct output {OUTPUT_WIDTH}x{OUTPUT_HEIGHT} (float tier widths)",
+                    float_orig, float_patch))
+    # The renderer's base output size, as a float (w,h) pair; unique in the binary.
+    out_orig = struct.pack("<2f", float(REFERENCE_WIDTH), float(REFERENCE_HEIGHT))
+    out_patch = struct.pack("<2f", float(OUTPUT_WIDTH), float(OUTPUT_HEIGHT))
+    patches.append((f"{scale}pct output base size -> {OUTPUT_WIDTH}x{OUTPUT_HEIGHT} (float w,h)",
+                    out_orig, out_patch))
     # The game loads its width/height from the renderer object fields +0x1e88/+0x1e8c
     # right before it sizes the video-out buffers and the temporal target (guest
-    # 0x8a46ae / 0x8a46b5). Force those two loads to 1920/1080 so the game itself uses
-    # 1080p (no image clamp): unique 7-byte `mov 0x1e88(%rdi),%r12d` / `%r13d`.
-    patches.append(("render size width load ->1920",
+    # 0x8a46ae / 0x8a46b5). Force those two loads to the output size so the game itself
+    # uses it (no image clamp).
+    patches.append((f"{scale}pct render size width load ->{OUTPUT_WIDTH}",
                     bytes.fromhex("448ba7881e0000"),
-                    bytes.fromhex("41bc80070000") + b"\x90"))
-    patches.append(("render size height load ->1080",
+                    bytes.fromhex("41bc") + struct.pack("<I", OUTPUT_WIDTH) + b"\x90"))
+    patches.append((f"{scale}pct render size height load ->{OUTPUT_HEIGHT}",
                     bytes.fromhex("448baf8c1e0000"),
-                    bytes.fromhex("41bd38040000") + b"\x90"))
+                    bytes.fromhex("41bd") + struct.pack("<I", OUTPUT_HEIGHT) + b"\x90"))
     # A third, compact copy of the tier table as uint16 (width[5] then height[5]).
-    # The int32 table drives the render input; this uint16 copy is the one the
-    # renderer reads for the temporal-upscale output size. Pin it to 1920x1080.
-    w16_orig = struct.pack("<5H", 1920, 2432, 2432, 3328, 3840)
-    w16_patch = struct.pack("<5H", 1920, 1920, 1920, 1920, 1920)
-    patches.append(("output tier widths (uint16) ->1920", w16_orig, w16_patch))
-    h16_orig = struct.pack("<5H", 1080, 1368, 1368, 1872, 2160)
-    h16_patch = struct.pack("<5H", 1080, 1080, 1080, 1080, 1080)
-    patches.append(("output tier heights (uint16) ->1080", h16_orig, h16_patch))
-    # The renderer object's resolution seed: `movabs rax, 0x087000000F00` = {3840,2160}
-    # stored into renderer_obj+0x500 (VA 0x6b2deb), a display global (0x77cdf9b) and a
-    # local struct (0x784de6f). 0x6a1100 reads [obj+0x500] and copies it through to the
-    # video-out and render-target sizing, so this is the true source of the 4K target.
-    seed_orig = bytes.fromhex("48b8000f000070080000")  # movabs rax, {3840,2160}
-    seed_patch = bytes.fromhex("48b88007000038040000")  # movabs rax, {1920,1080}
-    patches.append(("renderer resolution seed {3840,2160}->{1920,1080}", seed_orig, seed_patch))
-    # Scaled-4K variant (upstream CreateScaled4KVariant): pin the output tier to 4K so DRS
-    # cannot flap the temporal target between 3840x2160 and the lower tiers.
-    if (width, height) == (TIER720P_WIDTH, TIER720P_HEIGHT):
-        patches.append((FIXED4K[0], bytes.fromhex(FIXED4K[1]), bytes.fromhex(FIXED4K[2])))
+    w16_orig = struct.pack("<5H", *tier_widths)
+    w16_patch = struct.pack("<5H", *[OUTPUT_WIDTH] * 5)
+    patches.append((f"{scale}pct output tier widths (uint16) ->{OUTPUT_WIDTH}", w16_orig, w16_patch))
+    h16_orig = struct.pack("<5H", *tier_heights)
+    h16_patch = struct.pack("<5H", *[OUTPUT_HEIGHT] * 5)
+    patches.append((f"{scale}pct output tier heights (uint16) ->{OUTPUT_HEIGHT}", h16_orig, h16_patch))
+    # The renderer object's size seed as a movabs (low dword w, high dword h).
+    seed_orig = b"\x48\xb8" + struct.pack("<II", REFERENCE_WIDTH, REFERENCE_HEIGHT)
+    seed_patch = b"\x48\xb8" + struct.pack("<II", OUTPUT_WIDTH, OUTPUT_HEIGHT)
+    patches.append((f"{scale}pct renderer size seed -> {OUTPUT_WIDTH}x{OUTPUT_HEIGHT}",
+                    seed_orig, seed_patch))
+    # Stable output tier: pin the output tier to its top value so DRS cannot flap the
+    # temporal target between the reference tier and the lower tiers.
+    if fixed_output_tier:
+        patches.append((FIXED_OUTPUT_TIER[0],
+                        bytes.fromhex(FIXED_OUTPUT_TIER[1]),
+                        bytes.fromhex(FIXED_OUTPUT_TIER[2])))
     return patches
 
 # (name, original hex, patched hex) ported from AstroHybrid.App/Services/GameSetup.cs.
@@ -152,7 +169,7 @@ SOFT_ASSERT = (
     "554889e5eb2a3ded6fbb07488d0dc47fc2074c8d052299e407be1f000000ba0100000031c0e8660eb6ff85c07402cd42488d3d3c54d20731c0e88235fbff909031c05dc3",
 )
 
-# Astro Bot's internal render aspect constant: 16:9 -> 21:9-class (3440x1440).
+# Astro Bot's internal render aspect constant: 16:9 -> wider-than-16:9.
 # All occurrences are patched, as the Windows setup does.
 ULTRAWIDE = ("ultrawide render aspect", "398ee33f", "8ee31840")
 
@@ -212,7 +229,7 @@ def load_toml_patches(directory: Path, names: list[str]) -> list[tuple[str, byte
     return patches
 
 
-def check_tier720p_counts(source: bytes | bytearray | Path, label: str) -> bool:
+def check_internal_size_counts(source: bytes | bytearray | Path, label: str) -> bool:
     """Require the exact tier-site match counts (Windows launcher contract).
 
     Accepts a buffer or a path to an executable. Logs and returns False on any
@@ -227,7 +244,7 @@ def check_tier720p_counts(source: bytes | bytearray | Path, label: str) -> bool:
     else:
         data = bytes(source)
     ok = True
-    for name, hex_sig, count, _w, _h in TIER720P_SITES:
+    for name, hex_sig, count, _w, _h in INTERNAL_SIZE_SITES:
         found = data.count(bytes.fromhex(hex_sig))
         if found != count:
             log(f"==   {label}: '{name}' found {found} time(s), expected {count}; variant skipped")
@@ -292,8 +309,7 @@ def main(argv: list[str]) -> int:
         "nonTiledLighting": False,
         "ultrawide": False,
         "softAssert": False,
-        "render720p": False,
-        "render504p": False,
+        "internalScales": [],
         "variants": written,
     }
 
@@ -311,18 +327,15 @@ def main(argv: list[str]) -> int:
     if write_variant(run, base, ultra_patch, "Ultrawide", written) is not None:
         features["ultrawide"] = True
 
-    # Real 720p render (all DRS tiers rewritten to 1280x720). Written before
-    # faster lighting mutates the shared base buffer, like Ultrawide above.
-    size720 = tier720p_patches()
-    if check_tier720p_counts(base, "720p"):
-        if write_variant(run, base, size720, "720p", written) is not None:
-            features["render720p"] = True
-
-    # Real 504p render (all DRS tiers rewritten to 896x504). Same constraints.
-    size504 = tier720p_patches(TIER504P_WIDTH, TIER504P_HEIGHT)
-    if check_tier720p_counts(base, "504p"):
-        if write_variant(run, base, size504, "504p", written) is not None:
-            features["render504p"] = True
+    # Common internal render variants (all DRS tiers rewritten to the chosen size), each
+    # paired with the stable output tier (fixed output tier). Written before faster
+    # lighting mutates the shared base buffer, like Ultrawide above.
+    for scale, _width, _height in INTERNAL_VARIANTS:
+        label = f"{scale}pct"
+        size = internal_size_patches(scale, fixed_output_tier=True)
+        if check_internal_size_counts(base, label):
+            if write_variant(run, base, size, label, written) is not None:
+                features["internalScales"].append(scale)
 
     # Faster lighting (non-tiled renderer + GI probes off).
     if lighting:
@@ -348,14 +361,13 @@ def main(argv: list[str]) -> int:
         del nonrt, base
         if nonrt_ultra is not None:
             write_variant(run, nonrt_ultra, soft_patch, "NonRT-Ultrawide-SoftAssert", written)
-        if check_tier720p_counts(run / "AstroBot-NonRT", "NonRT-720p"):
-            nonrt_720p = write_variant(run, (run / "AstroBot-NonRT").read_bytes(), size720, "NonRT-720p", written)
-            if nonrt_720p is not None:
-                features["render720p"] = True
-        if check_tier720p_counts(run / "AstroBot-NonRT", "NonRT-504p"):
-            nonrt_504p = write_variant(run, (run / "AstroBot-NonRT").read_bytes(), size504, "NonRT-504p", written)
-            if nonrt_504p is not None:
-                features["render504p"] = True
+        nonrt_bytes = (run / "AstroBot-NonRT").read_bytes()
+        for scale, _width, _height in INTERNAL_VARIANTS:
+            label = f"{scale}pct"
+            if check_internal_size_counts(run / "AstroBot-NonRT", "NonRT-" + label):
+                write_variant(run, nonrt_bytes,
+                              internal_size_patches(scale, fixed_output_tier=True),
+                              "NonRT-" + label, written)
 
     # The launcher selects variants by file existence. A previous installation
     # must not leave an old executable selectable if its signature no longer matches.
