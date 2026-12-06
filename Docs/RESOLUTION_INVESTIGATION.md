@@ -514,3 +514,91 @@ A correct, non-corrupt 1080p temporal target requires patching the guest code th
 `CB_COLOR0_ATTRIB2 = 0x03BFC86F`; locating it needs a working runtime write-watch, which is not
 available in this sandbox (ptrace destabilises Kyty, perf hardware breakpoints do not fire, and
 the built-in `ArmWriteWatch` is Windows-only).
+
+---
+
+## 14. Update after the investigation (FSR 3, performance, controller, math sizes)
+
+This section records the work done after the initial findings above.
+
+### 14.1 FSR 3.1.6 is now supported and staged
+
+- Built from AMD **FidelityFX SDK 2.4.0** (tag `v2.4.0`) with the FSR 3.1.6 upscaler
+  (`FFX_FSR3UPSCALER_VERSION = 3.1.6`), using Microsoft `dxc` 1.10.2611.
+- Output: `Build/fsr3/libamd_fidelityfx_fsr3_vk.so`, staged as the `fsr3` symlink under
+  `Build/RunHybrid`.
+- **FSR 3.1 is a native Linux ELF** that exports the FFX entry points directly — no PE DLL and
+  no FidelityFX loader. **FSR 4** remains the Windows PE DLL (`amd_fidelityfx_upscaler_vk.dll`)
+  loaded through the `libamd_fidelityfx_loader_vk.so` PE/ABI bridge plus `assets/`.
+- Select with `ASTROHYBRID_FSR=fsr3` (or `fsr4`). The overlay and `Resolution 10s` line now show
+  the exact version: `FSR 3.1.6` / `FSR 4.1.2`.
+- FSR 4's gate now accepts every temporal output size (3840, 3328, 2432, 1920), so a DRS tier
+  change no longer falls back to Game TAA (the earlier FSR4/TAA flapping).
+
+### 14.2 Performance tuning (Linux)
+
+- Default guest write tracking switched to `KYTY_UFFD_WP=1` + fast/lazy backing
+  (`KYTY_FAST_BACKING_TRANSFERS`, `KYTY_GUEST_BACKING_LAZY_COMMIT/ZERO`): the mprotect fault
+  handler fell from ~10.9 ms/frame to ~3.1 ms/frame (26.7 → ~31 fps in the unoptimised scene).
+- Write-fault window default lowered to 64 KiB (was 512 KiB; up to ~9 ms/fault during streaming),
+  readback side-copy window 256 KiB, readback merge gap 64 KiB.
+- Program/shader/pipeline warm-up enabled: `KYTY_PROGRAM_CACHE`, `KYTY_SHADER_PRECOMPILE`,
+  `KYTY_PIPELINE_JOURNAL`, `KYTY_PIPELINE_PREWARM_COMPUTE`, `KYTY_PIPELINE_PREFETCH(+PROGRAMS)`.
+  Run 1 records the journals/caches; run 2+ replays them. (`FAST_FIRST`/`LIBRARY` stay off —
+  unsafe on AMD / they disable prefetch.)
+- A monitored run showed: steady GPU-bound (~940 ms/s GPU busy, ~34 fps), ~14k barriers/s with
+  `gpu_barriers_elided = 0` — this is **structural** for the barrier→draw→barrier pattern, not a
+  disabled optimisation; forcing elision would drop real write ordering. Readbacks and
+  first-encounter compiles (single compiles up to ~490 ms) cause the load-phase hitches.
+
+### 14.3 FSR 3.1.6 vs Game TAA vs low output tier (720p internal)
+
+Three instrumented 55 s passes on the same scene:
+
+| Config | FPS | GPU busy | GPU idle / starved |
+|---|---|---|---|
+| FSR 3.1.6, 4K output | 54.3 | 754 ms/s | 247 / 181 |
+| Game TAA (`ASTROHYBRID_FSR=off`), 4K output | 48.1 | 899 ms/s | 101 / 28 |
+| FSR 3.1.6, low output tier (2432 target) | 55.9 | 860 ms/s | 141 / 51 |
+
+FSR 3.1.6 is lighter than the game's own TAA and slightly faster here. Lowering the internal or
+output resolution relieves the GPU (earlier 504p low-tier run: GPU busy ~323 ms/s) but does not
+raise fps proportionally because the workload becomes CPU/sync-bound (`gpu_starved` rises).
+
+### 14.4 Controller hot-swap and DualShock 4 rumble
+
+- **Hot-swap (Kyty):** removal now always calls `Controller::Disconnect` (even if SDL already
+  invalidated the pad); `SDL_EVENT_GAMEPAD_REMAPPED` is no longer fatal (close/reopen/reconnect);
+  a duplicate joystick id re-registers instead of being ignored.
+- **Rumble:** `scePadGetControllerType`/`scePadGetInfo` now report the real device from a
+  `device_kind` field (1 PS5, 2 PS4) instead of always DualSense (AnyPS5 + Kyty ABI minor 7);
+  Kyty no longer merges DualSense **audio haptics** into a DualShock 4's motors (the menu buzz);
+  the explicit rumble scale is applied once (it was applied twice) and a DS4 is capped at 60%;
+  the non-DS audio fallback gain is 1× instead of 2×. Default `ASTROHYBRID_RUMBLE_SCALE=50`.
+- AnyPS5 `libScePad` / `libAstroHybridHost` were rebuilt and staged.
+
+### 14.5 Mathematical internal sizes (no hard-coded resolutions)
+
+`Tools/linux/patch_game.py` now derives every size from the game's **128×72 render block**
+(16:9, 64×8-aligned): `internal_size(percent) = blocks=(percent*30+50)//100`. The output pin,
+float/uint16 tier tables and the `movabs` seed are all computed from it. Variants are named by
+render-scale percentage: `AstroBot[-NonRT]-{25,33,50,67}pct`; the old resolution-named variants
+(including the non-standard "504p") were removed. The patch contract test is
+`Tests/test_internal_size.py` (5 tests, green).
+
+### 14.6 Current commits
+
+- Kyty: `5960beaa` controller hot-swap + DS4 rumble.
+- AnyPS5: `27c41c96a2` DualShock 4 type reporting + DS4 audio-haptics gating.
+- Main: `80cd213` math-only internal sizes; `4eee9ae` rumble default; `3bce7c5` warm-up/prefetch;
+  `b20b678` fault/readback tuning; `657daed` fast write tracking.
+
+### 14.7 Native-1080p attempt that did not work (reverted)
+
+Static analysis suggested the temporal target was seeded once from the engine config at VA
+`0x6a117d` (`mov 0x500(%rax),%rax` -> `Renderer+0x1e88`). Patching that 7-byte load to read the
+existing static `{1920,1080}` pair at VA `0x873CF60` (`mov 0x809bddc(%rip),%rax`) was implemented
+and tested on a 33% internal variant. The variant's bytes were correct, but the game still logged
+`temporal 1280x720 -> 3840x2160` (and `2432x1368` without the output-tier pin). So that load is
+not the path that sizes the final temporal target; the patch was reverted and the variants
+regenerated without it. The exact writer of the 4K temporal size remains unfound.
