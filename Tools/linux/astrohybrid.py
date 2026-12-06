@@ -383,6 +383,35 @@ def cmd_run(args: argparse.Namespace) -> int:
         # Run Kyty's upload DMA on an async compute queue (Linux patch 0004): RADV exposes no
         # transfer-only queue, so it was off on AMD. ~+7% at 4K. KYTY_UPLOAD_DMA_COMPUTE=0 (or --env) opts out.
         env.setdefault("KYTY_UPLOAD_DMA_COMPUTE", "1")
+        # Guest write tracking: on Linux the default mprotect tracker couples the render threads
+        # on the mmap lock and costs ~10 ms/frame in faults (visible startup-video stutter).
+        # userfaultfd write-protection plus lazy backing avoid most of that. Each can be overridden
+        # (e.g. KYTY_UFFD_WP=0) or set via --env.
+        env.setdefault("KYTY_UFFD_WP", "1")
+        env.setdefault("KYTY_FAST_BACKING_TRANSFERS", "1")
+        env.setdefault("KYTY_GUEST_BACKING_LAZY_COMMIT", "1")
+        env.setdefault("KYTY_GUEST_BACKING_LAZY_ZERO", "1")
+        # Monitored-run tuning: the default 512 KiB write-fault window made each fault very
+        # expensive during streaming (up to ~9 ms under load). A 64 KiB window plus a larger
+        # readback side-copy window and merged nearby readbacks cut the load-phase stalls.
+        # All are overridable with --env or the matching variable.
+        env.setdefault("KYTY_WRITE_FAULT_WINDOW_KB", "64")
+        env.setdefault("KYTY_READBACK_SIDE_COPY_WINDOW_KB", "256")
+        env.setdefault("KYTY_READBACK_MERGE_GAP_KB", "64")
+        # Pipeline/program warm-up (docs/PIPELINE-STUTTER.md): persistent translated-program
+        # cache, background replay of journaled shaders and pipelines, compute prewarm, and
+        # prefetch overlapped with CPU preparation. Run 1 records, run 2 benefits; never
+        # combine with FAST_FIRST/LIBRARY (unsafe on AMD / disables prefetch). All overridable.
+        env.setdefault("KYTY_PROGRAM_CACHE", "1")
+        env.setdefault("KYTY_SHADER_PRECOMPILE", "1")
+        env.setdefault("KYTY_PIPELINE_JOURNAL", "1")
+        env.setdefault("KYTY_PIPELINE_PREWARM_COMPUTE", "1")
+        env.setdefault("KYTY_PIPELINE_PREFETCH", "1")
+        env.setdefault("KYTY_PIPELINE_PREFETCH_PROGRAMS", "1")
+        env.setdefault("KYTY_PIPELINE_PREFETCH_THREADS", "4")
+        env.setdefault("KYTY_PIPELINE_JOURNAL_THREADS", "8")
+        env.setdefault("KYTY_SHADER_PRECOMPILE_THREADS", "4")
+        env.setdefault("KYTY_PIPELINE_PREWARM_THREADS", "2")
     for name, value in args.env:
         env[name] = value
     if args.hybrid:
