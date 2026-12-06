@@ -33,6 +33,13 @@ class Tier720pTests(unittest.TestCase):
         blob = bytearray(b"\xcc" * 64)
         for _name, sig, count in sites:
             blob += sig * count + b"\xcc" * 16
+        import struct as _st
+        blob += _st.pack("<5f", 1920.0, 2432.0, 2432.0, 3328.0, 3840.0)
+        blob += _st.pack("<2f", 3840.0, 2160.0)
+        blob += bytes.fromhex("448ba7881e0000") + bytes.fromhex("448baf8c1e0000")
+        blob += _st.pack("<5H",1920,2432,2432,3328,3840) + _st.pack("<5H",1080,1368,1368,1872,2160)
+        blob += bytes.fromhex("48b8000f000070080000")
+        blob += bytes.fromhex(patch_game.FIXED4K[1])
         self.assertTrue(patch_game.check_tier720p_counts(blob, "synthetic"))
 
         with tempfile.TemporaryDirectory(prefix="720p-") as tmp:
@@ -60,6 +67,13 @@ class Tier720pTests(unittest.TestCase):
         blob = bytearray(b"\xcc" * 64)
         for _name, sig, count in sites:
             blob += sig * count + b"\xcc" * 16
+        import struct as _st
+        blob += _st.pack("<5f", 1920.0, 2432.0, 2432.0, 3328.0, 3840.0)
+        blob += _st.pack("<2f", 3840.0, 2160.0)
+        blob += bytes.fromhex("448ba7881e0000") + bytes.fromhex("448baf8c1e0000")
+        blob += _st.pack("<5H",1920,2432,2432,3328,3840) + _st.pack("<5H",1080,1368,1368,1872,2160)
+        blob += bytes.fromhex("48b8000f000070080000")
+        blob += bytes.fromhex(patch_game.FIXED4K[1])
         with tempfile.TemporaryDirectory(prefix="504p-") as tmp:
             run = pathlib.Path(tmp)
             written: list[str] = []

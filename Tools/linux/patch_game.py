@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -55,6 +56,15 @@ TIER720P_WIDTH = 1280
 TIER720P_HEIGHT = 720
 TIER504P_WIDTH = 896
 TIER504P_HEIGHT = 504
+# Upstream "Fixed 4K" (RenderResolutionPatcher.Fixed4KSites): pin the game's published
+# render tier to 4, which keeps the 4K output/allocation and stops dynamic-resolution
+# tier flapping (the 2432x1368/3328x1872 tiers). Combined with the 720p internal-size
+# rewrite, the scene renders at 1280x720 and the temporal target stays a single 4K tier.
+FIXED4K = (
+    "fixed 4K output tier selection",
+    "80B8D58A30000074108B80B093300039C80F846FFDFFFFEB0E8B83F023000039C8",
+    "80B8D58A300000EB108B80B093300039C80F846FFDFFFFEB0EB8040000009039C8",
+)
 TIER720P_SITES = (
     # (name, signature hex, expected matches, width slots, height slots)
     ("return switch cases 0, 3 and 4",
@@ -90,6 +100,49 @@ def tier720p_patches(width: int = TIER720P_WIDTH,
         for slot in h_slots:
             patched[slot:slot + 4] = height.to_bytes(4, "little")
         patches.append((f"720p {name}", original, bytes(patched)))
+    # The game keeps a second, FLOAT copy of the tier widths (1920/2432/2432/3328/3840)
+    # that drives the temporal-upscale OUTPUT size; the integer tables above only drive
+    # the render input. Rewriting every float entry to 1920.0 pins the output to
+    # 1920x1080 (heights are width*9/16), so the upscale target stops being 1368p/4K.
+    float_orig = struct.pack("<5f", 1920.0, 2432.0, 2432.0, 3328.0, 3840.0)
+    float_patch = struct.pack("<5f", 1920.0, 1920.0, 1920.0, 1920.0, 1920.0)
+    patches.append(("output 1080p (float tier widths)", float_orig, float_patch))
+    # The renderer's base output resolution, as a float (w,h) pair; unique in the
+    # binary. This is what the temporal upscale targets before DRS scales it, so
+    # rewriting it to 1920x1080 pins the whole output chain to 1080p.
+    out_orig = struct.pack("<2f", 3840.0, 2160.0)
+    out_patch = struct.pack("<2f", 1920.0, 1080.0)
+    patches.append(("output base resolution 4K->1080p (float w,h)", out_orig, out_patch))
+    # The game loads its width/height from the renderer object fields +0x1e88/+0x1e8c
+    # right before it sizes the video-out buffers and the temporal target (guest
+    # 0x8a46ae / 0x8a46b5). Force those two loads to 1920/1080 so the game itself uses
+    # 1080p (no image clamp): unique 7-byte `mov 0x1e88(%rdi),%r12d` / `%r13d`.
+    patches.append(("render size width load ->1920",
+                    bytes.fromhex("448ba7881e0000"),
+                    bytes.fromhex("41bc80070000") + b"\x90"))
+    patches.append(("render size height load ->1080",
+                    bytes.fromhex("448baf8c1e0000"),
+                    bytes.fromhex("41bd38040000") + b"\x90"))
+    # A third, compact copy of the tier table as uint16 (width[5] then height[5]).
+    # The int32 table drives the render input; this uint16 copy is the one the
+    # renderer reads for the temporal-upscale output size. Pin it to 1920x1080.
+    w16_orig = struct.pack("<5H", 1920, 2432, 2432, 3328, 3840)
+    w16_patch = struct.pack("<5H", 1920, 1920, 1920, 1920, 1920)
+    patches.append(("output tier widths (uint16) ->1920", w16_orig, w16_patch))
+    h16_orig = struct.pack("<5H", 1080, 1368, 1368, 1872, 2160)
+    h16_patch = struct.pack("<5H", 1080, 1080, 1080, 1080, 1080)
+    patches.append(("output tier heights (uint16) ->1080", h16_orig, h16_patch))
+    # The renderer object's resolution seed: `movabs rax, 0x087000000F00` = {3840,2160}
+    # stored into renderer_obj+0x500 (VA 0x6b2deb), a display global (0x77cdf9b) and a
+    # local struct (0x784de6f). 0x6a1100 reads [obj+0x500] and copies it through to the
+    # video-out and render-target sizing, so this is the true source of the 4K target.
+    seed_orig = bytes.fromhex("48b8000f000070080000")  # movabs rax, {3840,2160}
+    seed_patch = bytes.fromhex("48b88007000038040000")  # movabs rax, {1920,1080}
+    patches.append(("renderer resolution seed {3840,2160}->{1920,1080}", seed_orig, seed_patch))
+    # Scaled-4K variant (upstream CreateScaled4KVariant): pin the output tier to 4K so DRS
+    # cannot flap the temporal target between 3840x2160 and the lower tiers.
+    if (width, height) == (TIER720P_WIDTH, TIER720P_HEIGHT):
+        patches.append((FIXED4K[0], bytes.fromhex(FIXED4K[1]), bytes.fromhex(FIXED4K[2])))
     return patches
 
 # (name, original hex, patched hex) ported from AstroHybrid.App/Services/GameSetup.cs.
