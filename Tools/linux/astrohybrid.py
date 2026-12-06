@@ -412,6 +412,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         env.setdefault("KYTY_PIPELINE_JOURNAL_THREADS", "8")
         env.setdefault("KYTY_SHADER_PRECOMPILE_THREADS", "4")
         env.setdefault("KYTY_PIPELINE_PREWARM_THREADS", "2")
+        # Vibration: 50% default (was effectively 70% applied twice). The controller fix
+        # applies the setting once and ignores DualSense audio haptics on a DualShock 4.
+        env.setdefault("ASTROHYBRID_RUMBLE_SCALE", "50")
     for name, value in args.env:
         env[name] = value
     if args.hybrid:
