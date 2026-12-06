@@ -29,6 +29,11 @@ def synthetic_blob():
     blob += struct.pack("<5H", *tier_widths) + struct.pack("<5H", *tier_heights)
     blob += b"\x48\xb8" + struct.pack(
         "<II", patch_game.REFERENCE_WIDTH, patch_game.REFERENCE_HEIGHT)
+    blob += bytes.fromhex("48b800000a001e00000f")
+    blob += bytes.fromhex("48b8000082002600000f")
+    blob += bytes.fromhex("66c745a47008") * 2
+    blob += bytes.fromhex("80b85001000000b8000f0000c5f81185")
+    blob += bytes.fromhex("bb80090000b970080000488d35ed37d4")
     blob += bytes.fromhex(patch_game.FIXED_OUTPUT_TIER[1])
     return blob, sites
 

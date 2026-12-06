@@ -154,6 +154,33 @@ def internal_size_patches(scale: int = DEFAULT_SCALE,
     seed_patch = b"\x48\xb8" + struct.pack("<II", OUTPUT_WIDTH, OUTPUT_HEIGHT)
     patches.append((f"{scale}pct renderer size seed -> {OUTPUT_WIDTH}x{OUTPUT_HEIGHT}",
                     seed_orig, seed_patch))
+    # The render-target struct builder writes the target size as two immediates (a movabs
+    # width and a mov-word height). Replace them with the computed output size so the game's
+    # own temporal target is 1080p, with no image remap.
+    patches.append((
+        f"{scale}pct render target width immediate -> {OUTPUT_WIDTH}",
+        bytes.fromhex("48b800000a001e00000f"),
+        b"\x48\xb8\x00\x00\x0a\x00\x1e\x00" + struct.pack("<H", OUTPUT_WIDTH)))
+    patches.append((
+        f"{scale}pct render target width immediate (alt) -> {OUTPUT_WIDTH}",
+        bytes.fromhex("48b8000082002600000f"),
+        b"\x48\xb8\x00\x00\x82\x00\x26\x00" + struct.pack("<H", OUTPUT_WIDTH)))
+    patches.append((
+        f"{scale}pct render target height immediate -> {OUTPUT_HEIGHT}",
+        bytes.fromhex("66c745a47008"),
+        b"\x66\xc7\x45\xa4" + struct.pack("<H", OUTPUT_HEIGHT)))
+    # The final render-target builder at 0x7785200 selects the 4K branch with two immediates
+    # (mov eax,width / mov ecx,height). Replace them with the computed output size.
+    patches.append((
+        f"{scale}pct final render target width -> {OUTPUT_WIDTH}",
+        bytes.fromhex("80b85001000000b8000f0000c5f81185"),
+        b"\x80\xb8\x50\x01\x00\x00\x00\xb8" + struct.pack("<I", OUTPUT_WIDTH)
+        + b"\xc5\xf8\x11\x85"))
+    patches.append((
+        f"{scale}pct final render target height -> {OUTPUT_HEIGHT}",
+        bytes.fromhex("bb80090000b970080000488d35ed37d4"),
+        b"\xbb\x80\x09\x00\x00\xb9" + struct.pack("<I", OUTPUT_HEIGHT)
+        + b"\x48\x8d\x35\xed\x37\xd4"))
     # Stable output tier: pin the output tier to its top value so DRS cannot flap the
     # temporal target between the reference tier and the lower tiers.
     if fixed_output_tier:
