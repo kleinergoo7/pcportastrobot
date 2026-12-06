@@ -602,3 +602,10 @@ and tested on a 33% internal variant. The variant's bytes were correct, but the 
 `temporal 1280x720 -> 3840x2160` (and `2432x1368` without the output-tier pin). So that load is
 not the path that sizes the final temporal target; the patch was reverted and the variants
 regenerated without it. The exact writer of the 4K temporal size remains unfound.
+
+### 14.8 RESOLVED: native 1920x1080 temporal target
+
+The exact writer was found with a root-ptrace debug-register watcher and patched at the final
+render-target builder (`0x7785419` width, `0x77853ed` height). The game now logs
+`temporal 1280x720 -> 1920x1080` with FSR and `VIDEOOUT buffer: 1920x1080`, no image remap.
+See `Docs/NATIVE_1080P_BREAKTHROUGH.md` for the full method, chain, patch bytes and evidence.
