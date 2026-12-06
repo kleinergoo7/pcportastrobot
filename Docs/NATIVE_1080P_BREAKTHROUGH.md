@@ -118,6 +118,11 @@ Commit: `55e2cf7`.
 - Render-target struct immediates `0x7782328`/`0x778236d` and alternate `0x7781572`/`0x77815a7`
   (commit `f0f4809`) — these set other scene/render targets to the output size; validated to
   produce `0x01DFC437` in the watched DCBs.
+  A/B (2026-12-06): reverting only these three immediates (2× width, 1× alternate, 4× height)
+  from a built `-33pct` variant still gives `temporal 1280x720 -> 1920x1080, FSR 4.1.2`,
+  `target 1920x1080`, so they are **not required** for the 1080p FSR path. They are kept because
+  they also size other scene targets in the default/4K output path; dropping them is not needed
+  for the strict goal and was not proven safe outside this variant.
 - DRS tier tables/switch cases → the internal render size (scale-derived).
 - Float/uint16 tier tables, output seed, size-loads, Fixed-4K output tier pin.
 - The `0x6a117d` engine-config load patch and the `0x864a3c` `__DefaultRenderTarget__` patch were

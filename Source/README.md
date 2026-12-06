@@ -12,6 +12,7 @@ rerunning game setup with an older download. See [the ZAR guide](../Docs/ZAR.md)
 | `Build\RunHybrid\libs\*.prx`, `astrohybrid_host.dll`, `tools\relinker.exe` | AnyPS5, upstream `main` commit `319621ba2e578bd053b0baba2877fe70520e0737` + `Source/anyps5/*.patch` (32 patches) |
 | `tools\ps5pkgx.exe` | far-ps5pkg (`3rdparty/ps5pkg` in AnyPS5, added by patch 0041), its GPL-2.0-or-later package and image core; `licenses\ps5pkg.license.txt` |
 | `AstroHybrid.exe` | `AstroHybrid.App/` in this repository |
+| Linux `Build/RunHybrid/kyty_gpu.so`, `libs/*.prx` (this fork) | The rows above, then `Source/astrohybrid-linux/*.patch` (Kyty FSR 3.1.6 + 1080p native target + controller hot-swap/DS4 rumble; AnyPS5 pad type + connected forwarding). See [astrohybrid-linux/README.md](astrohybrid-linux/README.md). |
 | `nvngx_dlss.dll`, `nvngx_dlssg.dll`, `sl.*.dll`, `NvLowLatencyVk.dll` | NVIDIA runtime files, unmodified (DLSS SDK / Streamline 2.14.16), under the licences in `licenses/` |
 | `Build\RunHybrid\anyps5-fonts\*` | Noto fonts, unmodified (SIL Open Font License) |
 

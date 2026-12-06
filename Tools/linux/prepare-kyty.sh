@@ -33,7 +33,15 @@ if [ "$MODE" = "patched" ]; then
       exit 1
     fi
   done
-  linux_patches=("$ROOT"/Source/kyty-hybrid-linux/*.patch)
+  # The fork series (Source/astrohybrid-linux) is self-contained from the canonical hybrid
+  # series and already includes the kyty-hybrid-linux commits; prefer it, and only fall back
+  # to the plain Linux series when it is absent.
+  fork_patches=("$ROOT"/Source/astrohybrid-linux/0001-*.patch)
+  if [ ${#fork_patches[@]} -gt 0 ]; then
+    linux_patches=("${fork_patches[@]}")
+  else
+    linux_patches=("$ROOT"/Source/kyty-hybrid-linux/*.patch)
+  fi
   for patch in "${linux_patches[@]}"; do
     echo "== applying $(basename "$patch")"
     if ! git -c user.name=local -c user.email=local@localhost am --3way --keep-cr "$patch"; then

@@ -174,10 +174,12 @@ RADV. It is opt-in and off by default.
   The launcher checks for both `libamd_fidelityfx_loader_vk.so` and
   `libamd_fidelityfx_upscaler_vk.so` under `Build/RunHybrid/fsr4`. The provider
   checks GPU support and loads its assets when the game runs.
-- `ASTROHYBRID_VIDEOOUT_1080P=1` (used by the launcher's 1080p option) selects
-  the game's native 1920x1080 video-out and temporal target. Combined with a
-  33pct internal variant it makes the guest render at 1280x720 and upscale to a
-  genuine 1920x1080 temporal target with FSR, with no image clamp or remap. See
+- `ASTROHYBRID_VIDEOOUT_1080P=1` (set it on the run command; the Linux CLI has
+  no dedicated switch yet) selects the game's native 1920x1080 video-out and
+  temporal target. Combined with a 33pct internal variant it makes the guest
+  render at 1280x720 and upscale to a genuine 1920x1080 temporal target with FSR,
+  with no image clamp or remap. The old `--fixed-1080p` relink option is a
+  separate DRS clamp, not this path. See
   [NATIVE_1080P_BREAKTHROUGH.md](NATIVE_1080P_BREAKTHROUGH.md). Without it the
   game keeps its own dynamic output tier.
 - The legacy `ASTROHYBRID_FSR4_TARGET=1` image-clamp path is superseded by the
@@ -225,7 +227,9 @@ The launcher sets these when it starts the game; all are environment overrides, 
   to `0` if a driver/codegen change makes the cache stale.
 
 These defaults were measured at 1280×720 with FSR 3.1.6: ~54 fps / 754 ms GPU
-versus the game's own TAA at ~48 fps / 899 ms.
+versus the game's own TAA at ~48 fps / 899 ms. A 120 s run at 1280×720 → native
+1920×1080 with FSR 4.1.2 stayed on `temporal 1280x720 -> 1920x1080` with a 1:1
+blit and no crash or memory corruption, so they remain the default.
 
 ## What is not in the Linux build
 

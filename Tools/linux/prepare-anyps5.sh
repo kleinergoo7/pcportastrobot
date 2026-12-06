@@ -43,7 +43,15 @@ if [ "$MODE" = "patched" ]; then
     fi
   done
   shopt -s nullglob
-  linux_patches=("$ROOT"/Source/anyps5-linux/*.patch)
+  # The fork series (Source/astrohybrid-linux) is self-contained from the canonical AnyPS5
+  # series and already includes the anyps5-linux commits; prefer it, and only fall back to
+  # the plain Linux series when it is absent.
+  fork_patches=("$ROOT"/Source/astrohybrid-linux/0002-*.patch)
+  if [ ${#fork_patches[@]} -gt 0 ]; then
+    linux_patches=("${fork_patches[@]}")
+  else
+    linux_patches=("$ROOT"/Source/anyps5-linux/*.patch)
+  fi
   for patch in "${linux_patches[@]}"; do
     echo "== applying $(basename "$patch")"
     if ! git -c user.name=local -c user.email=local@localhost am --3way --keep-cr "$patch"; then
