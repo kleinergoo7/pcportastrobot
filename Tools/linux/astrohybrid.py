@@ -330,6 +330,19 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+# Distrobox/podman markers. SDL only detects a container through
+# /run/host/container-manager; without one it uses its udev joystick monitor, which does
+# not receive ADDED events inside the container. The pad is then never rediscovered after
+# a reconnect (removal still works through the device read error).
+CONTAINER_MARKERS = ("/run/.containerenv", "/.dockerenv", "/run/host/container-manager")
+
+
+def force_sdl_container_joystick_fallback(env: dict[str, str], exists=os.path.exists) -> None:
+    """Use SDL's inotify/mtime joystick detection when running in a container."""
+    if any(exists(marker) for marker in CONTAINER_MARKERS):
+        env.setdefault("SDL_JOYSTICK_DISABLE_UDEV", "1")
+
+
 def configure_hybrid_cache(env: dict[str, str]) -> None:
     """Use the patched Kyty cache title fallback when running without its loader."""
     if env.get("ASTROHYBRID_SHADER_CACHE") == "0":
@@ -415,6 +428,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         # Vibration: 50% default (was effectively 70% applied twice). The controller fix
         # applies the setting once and ignores DualSense audio haptics on a DualShock 4.
         env.setdefault("ASTROHYBRID_RUMBLE_SCALE", "50")
+        force_sdl_container_joystick_fallback(env)
     for name, value in args.env:
         env[name] = value
     if args.hybrid:

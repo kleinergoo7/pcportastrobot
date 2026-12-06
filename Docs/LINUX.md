@@ -251,6 +251,14 @@ blit and no crash or memory corruption, so they remain the default.
   `libkernel.prx` from `Build/anyps5-hybrid` is installed, not the stock one.
 - `APS5_GPU_ENGINE=kyty` is set by `astrohybrid.py run --hybrid`; launching
   `Build/RunHybrid/AstroBot` by hand needs it and `KYTY_GPU_HOST_MODULE`.
+- Unplugging and reconnecting a controller is not detected inside a container:
+  SDL only recognises a container through `/run/host/container-manager`, and
+  otherwise uses its udev joystick monitor, which does not deliver `ADDED`
+  events there (removal still works). The launcher sets
+  `SDL_JOYSTICK_DISABLE_UDEV=1` when it sees `/run/.containerenv`, `/.dockerenv`
+  or `/run/host/container-manager`, which switches SDL to its inotify/mtime
+  fallback and makes hot-swap work. Set that variable yourself if you launch the
+  game without `astrohybrid.py`.
 - Audio sounds late: check `pw-link -l` for `AstroBot -> jamesdsp_sink` or another filter sink and
   use `--direct-audio` (or the GUI's Audio option). `route-audio.py --sink <name>` can move a running
   stream.
