@@ -343,6 +343,20 @@ def force_sdl_container_joystick_fallback(env: dict[str, str], exists=os.path.ex
         env.setdefault("SDL_JOYSTICK_DISABLE_UDEV", "1")
 
 
+def apply_user_settings(env: dict[str, str]) -> None:
+    """Honour the launcher's saved settings for CLI runs (currently vibration strength)."""
+    config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    try:
+        data = json.loads((Path(config_home) / "astrohybrid" / "settings.json").read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    rumble = data.get("rumblepct")
+    if isinstance(rumble, int) and rumble >= 0:
+        env.setdefault("ASTROHYBRID_RUMBLE_SCALE", str(min(rumble, 200)))
+
+
 def configure_hybrid_cache(env: dict[str, str]) -> None:
     """Use the patched Kyty cache title fallback when running without its loader."""
     if env.get("ASTROHYBRID_SHADER_CACHE") == "0":
@@ -375,6 +389,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             except OSError:
                 pass
     env = os.environ.copy()
+    apply_user_settings(env)
     # Mods: a file under mods/ replaces the game file at the same path below /app0 (as Run-AstroHybrid.bat does).
     if "APS5_PATH_OVERLAYS" not in env:
         mods = ROOT / "mods"

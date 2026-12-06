@@ -1,7 +1,7 @@
-From 93b63b9bb0f942f13b3d48e8fb03f73ab97e529c Mon Sep 17 00:00:00 2001
+From 4408d17f3636ec7f3dcf37662cf994f56af71e64 Mon Sep 17 00:00:00 2001
 From: Local Build <local@invalid>
 Date: Tue, 24 Nov 2026 21:31:54 +0000
-Subject: [PATCH 01/19] linux: dlopen host module, clang build guards,
+Subject: [PATCH 01/20] linux: dlopen host module, clang build guards,
  KytyGpuGetNid, and fps log
 
 ---
@@ -364,10 +364,10 @@ index 24f538d2..249b7668 100644
 2.56.1
 
 
-From ca752fe8ac73c6534d148d862b5eb759e8755868 Mon Sep 17 00:00:00 2001
+From e13b90759a05a215b951c8866cf37af92ecde136 Mon Sep 17 00:00:00 2001
 From: Craig <6146447+dev-kreg@users.noreply.github.com>
 Date: Tue, 24 Nov 2026 16:31:38 -0600
-Subject: [PATCH 02/19] linux: reserve a core for the Kyty CP thread
+Subject: [PATCH 02/20] linux: reserve a core for the Kyty CP thread
 
 KYTY_CPU_RESERVE=cp was Windows-only: on Linux the log said "process mask
 none" and the command-processor thread shared its core with guest threads.
@@ -583,10 +583,10 @@ index 88c5e59d..31ea82be 100644
 2.56.1
 
 
-From 7b2816c6db6bb113f4acb8cfea84745f4852dc97 Mon Sep 17 00:00:00 2001
+From 09a7f7747f42b445974b763154ce6edaa26f5a18 Mon Sep 17 00:00:00 2001
 From: Craig <6146447+dev-kreg@users.noreply.github.com>
 Date: Tue, 24 Nov 2026 12:59:10 -0600
-Subject: [PATCH 03/19] linux: enable extendedDynamicState so RADV creates its
+Subject: [PATCH 03/20] linux: enable extendedDynamicState so RADV creates its
  PS epilog cache
 
 RADV (Mesa 26.3) compiles a PS epilog for a depth-writing fragment shader
@@ -640,10 +640,10 @@ index b9c30e5e..126669b5 100644
 2.56.1
 
 
-From 2e353f72104e32acbd096e6839d7ad73e605b2dd Mon Sep 17 00:00:00 2001
+From a4b0e039d32e88c20521c36a7e733e7f9efe9840 Mon Sep 17 00:00:00 2001
 From: Craig <6146447+dev-kreg@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 15:32:15 -0600
-Subject: [PATCH 04/19] linux: upload DMA on a compute queue when no
+Subject: [PATCH 04/20] linux: upload DMA on a compute queue when no
  transfer-only family exists
 
 RADV exposes no transfer-only queue family (its SDMA engines are not
@@ -707,10 +707,10 @@ index 126669b5..0cfdf182 100644
 2.56.1
 
 
-From 7b3d9fe949c3e1fb2a7585ae603b249a229f1f37 Mon Sep 17 00:00:00 2001
+From a5f7aad7b2fe1c6406b0db904a1cf5807796d41e Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 08:46:09 +0100
-Subject: [PATCH 05/19] wip: FSR hook rebase + 1080p target gate + FSR4 overlay
+Subject: [PATCH 05/20] wip: FSR hook rebase + 1080p target gate + FSR4 overlay
  label
 
 ---
@@ -4206,10 +4206,10 @@ index 0cfdf182..2da96ce8 100644
 2.56.1
 
 
-From e57cdec5cafa8d37f62f513eb07d57215b169837 Mon Sep 17 00:00:00 2001
+From 30582203d4266f1b9331f1b6498661add5eb8324 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 10:53:24 +0100
-Subject: [PATCH 06/19] wip: 1080p video-out buffer + resolution/upscaler
+Subject: [PATCH 06/20] wip: 1080p video-out buffer + resolution/upscaler
  logging
 
 ---
@@ -4374,10 +4374,10 @@ index 0af765b0..5bfbf8b4 100644
 2.56.1
 
 
-From dfec60bf4eb112948beed5f918f5d531dc32b7c6 Mon Sep 17 00:00:00 2001
+From 6db2ece96186626110d634efc422afa48fe87a9e Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 11:00:58 +0100
-Subject: [PATCH 07/19] fix: fixed 1080p output chain (video-out buffer + FSR4
+Subject: [PATCH 07/20] fix: fixed 1080p output chain (video-out buffer + FSR4
  target) with resolution logging
 
 ---
@@ -4401,10 +4401,10 @@ index 7fd372de..d024c162 100644
 2.56.1
 
 
-From f88f9066883420b0d5ee8e0e815ec81f0758467c Mon Sep 17 00:00:00 2001
+From 25e7192afcb3db26c335755e77533c5fe51c8381 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 13:34:07 +0100
-Subject: [PATCH 08/19] diag: remove in-process write tracer (GPU-written
+Subject: [PATCH 08/20] diag: remove in-process write tracer (GPU-written
  buffer); keep 1080p buffer + logging
 
 ---
@@ -4489,10 +4489,10 @@ index 5bfbf8b4..086abd69 100644
 2.56.1
 
 
-From b3ccb02f6fa2ff205f8168fdd157eefecd527b1a Mon Sep 17 00:00:00 2001
+From 610695165c1a9905c095bd47fe2b60ce0eef998a Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 13:38:44 +0100
-Subject: [PATCH 09/19] diag: remove trap-rearm tracer (crashes game;
+Subject: [PATCH 09/20] diag: remove trap-rearm tracer (crashes game;
  GPU-written buffer)
 
 ---
@@ -4515,10 +4515,10 @@ index b1ddd1cd..740d0fea 100644
 2.56.1
 
 
-From b6bf266ce5a35e9170cd9aea080f7e9e508fa3f0 Mon Sep 17 00:00:00 2001
+From bc0ebf2631f025da5588f2929e0b2c3883470011 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 14:24:34 +0100
-Subject: [PATCH 10/19] feat: 1080p output mode remaps the game's temporal
+Subject: [PATCH 10/20] feat: 1080p output mode remaps the game's temporal
  target to 1920x1080
 
 ASTROHYBRID_VIDEOOUT_1080P now also enables the FindImage target remap and the FSR4
@@ -4670,10 +4670,10 @@ index 086abd69..28727c94 100644
 2.56.1
 
 
-From 0c424c66045c15bc68bf67e2f9a0798450f930f1 Mon Sep 17 00:00:00 2001
+From b515928a9c94046a8fb0feea554209e7b1097b1f Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 14:29:25 +0100
-Subject: [PATCH 11/19] fix: scale oversized guest viewport to the remapped
+Subject: [PATCH 11/20] fix: scale oversized guest viewport to the remapped
  framebuffer (1080p output)
 
 The 1080p target remap resizes a 3840x2160 surface to 1920x1080. The guest viewport is
@@ -4728,10 +4728,10 @@ index e3f2273a..e56f7b3c 100644
 2.56.1
 
 
-From 79d3b2ee9311edb18d7ec46b0287da60df5f42b5 Mon Sep 17 00:00:00 2001
+From 14c5aa44bd9bee0c4a1edc04fde94e00984580ea Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 14:52:36 +0100
-Subject: [PATCH 12/19] fix: keep 1080p target remap opt-in only (correct,
+Subject: [PATCH 12/20] fix: keep 1080p target remap opt-in only (correct,
  non-corrupt default)
 
 Resizing the game's fixed 4K temporal surface without resizing its dependent
@@ -4802,10 +4802,10 @@ index fcf52077..66d0b16b 100644
 2.56.1
 
 
-From 8c0d3a6e2f2e953af8e24b3a19cd20ce9e8fb8fe Mon Sep 17 00:00:00 2001
+From 48613b7ed791ea474ee3b6a55b00036202c7693c Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 14:57:10 +0100
-Subject: [PATCH 13/19] fix: FSR4 handles every temporal output size (no Game
+Subject: [PATCH 13/20] fix: FSR4 handles every temporal output size (no Game
  TAA fallback)
 
 DRS could drop to 2432x1368/3328x1872, and the FSR4 gate only accepted 3840 and 1920,
@@ -4840,10 +4840,10 @@ index 66d0b16b..861e1cb7 100644
 2.56.1
 
 
-From 87a4c6afe415b8d549becaec1e76feac08a77db8 Mon Sep 17 00:00:00 2001
+From bb49fe2ebebf50fc84521144dd02ee582a2526e4 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 15:11:48 +0100
-Subject: [PATCH 14/19] feat: report FSR 3 vs FSR 4 correctly
+Subject: [PATCH 14/20] feat: report FSR 3 vs FSR 4 correctly
 
 FSR 3.1 (ASTROHYBRID_FSR=fsr3) runs through the same hook but was labelled FSR 4 in
 the resolution stats and diagnostics. Add Path::Fsr3 -> "FSR 3", map it from
@@ -5018,10 +5018,10 @@ index 9ae0ad67..cfd3192e 100644
 2.56.1
 
 
-From 6e331903b6bbc54ea40226aadce4422df8f5a9d4 Mon Sep 17 00:00:00 2001
+From 55693337ed090a9e634f0cfa7dc39b132b7f9a87 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 15:21:22 +0100
-Subject: [PATCH 15/19] feat: show exact upscaler version in overlay/log
+Subject: [PATCH 15/20] feat: show exact upscaler version in overlay/log
 
 Resolution stats now report 'FSR 3.1.6' / 'FSR 4.1.2' (Fsr4::VersionString) instead
 of the bare 'FSR 3'/'FSR 4', so the performance overlay and the Resolution 10s line
@@ -5091,10 +5091,10 @@ index 14c9a643..2de2d292 100644
 2.56.1
 
 
-From 5960beaaf87dd316c032b81ccda584fc2ecd1cec Mon Sep 17 00:00:00 2001
+From 054436730cd76e2a2d5036e4665026cfda9eb1ab Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 15:46:26 +0100
-Subject: [PATCH 16/19] fix: controller hot-swap + DualShock 4 rumble
+Subject: [PATCH 16/20] fix: controller hot-swap + DualShock 4 rumble
 
 - window.cpp: disconnect unconditionally on removal; remap no longer fatal (reopen+reconnect).
 - controller.cpp: re-register duplicate ids, idempotent disconnect, remove the second
@@ -5335,10 +5335,10 @@ index ea7e6cf4..48b9225c 100644
 2.56.1
 
 
-From 64157483516283d4989ca6ed838826bd4e8fea5b Mon Sep 17 00:00:00 2001
+From 3ed3b0a8c43dbde1eb8540f30a620c5ea7ba841a Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 17:18:08 +0100
-Subject: [PATCH 17/19] fix: real controller disconnect->reconnect state
+Subject: [PATCH 17/20] fix: real controller disconnect->reconnect state
 
 When a player's physical pad leaves routing, hold back the keyboard pseudo-device for that
 player so SetDevices(-1) reports connected=false; a keyboard event or a new pad restores it.
@@ -5467,10 +5467,10 @@ index ddae6fb4..8715c695 100644
 2.56.1
 
 
-From ccf98f108346194c7ff4177a168a11de54d215c3 Mon Sep 17 00:00:00 2001
+From 81ae3766247cc8a772ebafe84cd91074738f176c Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 20:07:26 +0100
-Subject: [PATCH 18/19] chore: remove FSR/DRS debug prints and dead DRS-pin
+Subject: [PATCH 18/20] chore: remove FSR/DRS debug prints and dead DRS-pin
  probe
 
 Drop the per-pass UPSDBG early-return prints, the one-shot TEMPCB constant-buffer
@@ -5644,10 +5644,10 @@ index e2e2065e..ccd18ca9 100644
 2.56.1
 
 
-From 1810f5cfb021725e1ad67838272bce6a3152a936 Mon Sep 17 00:00:00 2001
+From 6b627e3a800f4eab9463da7268e79f3ac401ffb4 Mon Sep 17 00:00:00 2001
 From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 20:10:06 +0100
-Subject: [PATCH 19/19] test: pure controller hot-swap state machine
+Subject: [PATCH 19/20] test: pure controller hot-swap state machine
 
 Extract the per-player pad ownership / keyboard hold-back logic into
 libs/controllerPadState.h (no SDL) and cover connect -> disconnect -> reconnect,
@@ -5945,6 +5945,57 @@ index 00000000..6f207a2c
 +	std::printf("controller_pad_state_tests: ok\n");
 +	return 0;
 +}
+-- 
+2.56.1
+
+
+From 723bb2dbcfccd3093fd221288374ee021d12e578 Mon Sep 17 00:00:00 2001
+From: kleinergoo7 <kleinergoo7@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 20:43:57 +0100
+Subject: [PATCH 20/20] fix: feed DualShock 4 vibration audio to its rumble
+ motors
+
+Astro Bot drives controller feedback through the pad vibration audio channels.
+A DualShock 4 has no haptic audio device, so dropping the audio-derived values
+left it with no gameplay rumble at all. Merge them for every pad again; the
+rumble path still scales (ASTROHYBRID_RUMBLE_SCALE) and caps the result.
+---
+ src/hybrid/kytyGpuBridge.cpp | 22 +++++++---------------
+ 1 file changed, 7 insertions(+), 15 deletions(-)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 35bf71ee..916b9124 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -254,21 +254,13 @@ void ApplyPadOutput(int handle, uint32_t& seen, KytyGpuPadOutput& applied) {
+ 	if (g_host.fetch_pad_output(g_host.user, 0, &seen, &out) <= 0) {
+ 		return;
+ 	}
+-	// Audio haptics are a DualSense-only path; merging them into a DualShock 4 rumble makes the
+-	// menu buzz. Only merge them when the active pad really is a DualSense.
+-	const auto active_id = static_cast<SDL_JoystickID>(Controller::GetActiveControllerId());
+-	const bool dualsense =
+-	    SDL_GetGamepadTypeForID(active_id) == SDL_GAMEPAD_TYPE_PS5;
+-	const uint8_t motor_large =
+-	    dualsense ? std::max(out.vibration_large, out.audio_vibration_large) : out.vibration_large;
+-	const uint8_t motor_small =
+-	    dualsense ? std::max(out.vibration_small, out.audio_vibration_small) : out.vibration_small;
+-	const uint8_t applied_large = dualsense
+-	                                  ? std::max(applied.vibration_large, applied.audio_vibration_large)
+-	                                  : applied.vibration_large;
+-	const uint8_t applied_small = dualsense
+-	                                  ? std::max(applied.vibration_small, applied.audio_vibration_small)
+-	                                  : applied.vibration_small;
++	// The game sends its haptic feedback through the pad's vibration audio channels. A
++	// DualShock 4 has no haptic audio device, so those channels are its rumble. Merge them
++	// for every pad; the rumble path scales and caps the result.
++	const uint8_t motor_large = std::max(out.vibration_large, out.audio_vibration_large);
++	const uint8_t motor_small = std::max(out.vibration_small, out.audio_vibration_small);
++	const uint8_t applied_large = std::max(applied.vibration_large, applied.audio_vibration_large);
++	const uint8_t applied_small = std::max(applied.vibration_small, applied.audio_vibration_small);
+ 	if (motor_large != applied_large || motor_small != applied_small || applied.sequence == 0) {
+ 		const uint8_t vibration[2] = {motor_large, motor_small};
+ 		(void)Controller::PadSetVibration(handle, reinterpret_cast<const Controller::PadVibrationParam*>(vibration));
 -- 
 2.56.1
 
