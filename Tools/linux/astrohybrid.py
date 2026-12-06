@@ -25,6 +25,7 @@ ELF_INPUT = BUILD / "elf-input"
 GAME = ROOT / "Game" / "PPSA21567-app"
 ZAR_SOURCE = BUILD / "ZarSource"
 ZAR_TOOL = BUILD / "zar-tool" / "zar-tool"
+FIXED_1080P = ROOT / "Source" / "game-patches" / "fixed_1080p.toml"
 TITLE_ID = "PPSA21567"
 TESTED_VERSION = "01.019.000"
 
@@ -255,7 +256,7 @@ def make_app0(game: Path, run: Path) -> None:
     shutil.copytree(game / "sce_module", modules)
 
 
-def relink(game: Path, run: Path, hybrid: bool) -> None:
+def relink(game: Path, run: Path, hybrid: bool, patches: list | None = None) -> None:
     relinker = find_relinker()
     libs = find_libs()
     run.mkdir(parents=True, exist_ok=True)
@@ -263,6 +264,11 @@ def relink(game: Path, run: Path, hybrid: bool) -> None:
 
     target = run / "AstroBot"
     command = [str(relinker), "--registry"]
+    for patch in patches or []:
+        if not Path(patch).is_file():
+            fail(f"game patch not found: {patch}")
+        command += ["--patches", str(patch)]
+        log(f"== applying game patch: {Path(patch).name}")
     if host_needs_to_intel():
         log("== host lacks SSE4A/CLZERO; lowering AMD-only instructions (--to-intel)")
         command.append("--to-intel")
@@ -314,7 +320,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
                         "--run", str(RUN_HYBRID), "--game", str(game)], check=True)
     else:
         unwrap(game)
-        relink(game, RUN, False)
+        patches = [FIXED_1080P] if getattr(args, "fixed_1080p", False) else []
+        relink(game, RUN, False, patches)
     if archive is not None:
         place_sibling_zar(RUN, archive)
         if args.hybrid and RUN_HYBRID.is_dir():
@@ -410,6 +417,8 @@ def main(argv: list[str]) -> int:
 
     p_setup = sub.add_parser("setup", help="unwrap and relink the title")
     add_common(p_setup)
+    p_setup.add_argument("--fixed-1080p", action="store_true",
+                         help="clamp the game's dynamic resolution to 1080p (tier 0) at relink time")
     p_setup.set_defaults(func=cmd_setup)
 
     p_run = sub.add_parser("run", help="launch the converted title")

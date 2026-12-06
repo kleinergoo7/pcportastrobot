@@ -108,5 +108,22 @@ class ZarDirectTests(unittest.TestCase):
         self.assertIn("eboot.bin", proc.stderr)
 
 
+class Fixed1080pPatchTests(unittest.TestCase):
+    def test_toml_is_wellformed(self):
+        import tomllib
+
+        path = ROOT / "Source" / "game-patches" / "fixed_1080p.toml"
+        self.assertTrue(path.is_file(), "fixed_1080p.toml is missing")
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+        entries = data.get("patch", [])
+        self.assertTrue(entries, "no [[patch]] entries")
+        for entry in entries:
+            original = bytes.fromhex(entry["expected"])
+            patched = bytes.fromhex(entry["value"])
+            self.assertEqual(len(original), len(patched), entry.get("name"))
+            self.assertEqual(entry.get("target"), "eboot.elf")
+
+
 if __name__ == "__main__":
     unittest.main()

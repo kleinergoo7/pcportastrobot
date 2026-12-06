@@ -12,6 +12,10 @@ Variants (only those whose patches matched are written):
   AstroBot-NonRT-Ultrawide
   AstroBot-NonRT-SoftAssert         soft command-buffer assert
   AstroBot-NonRT-Ultrawide-SoftAssert
+  AstroBot-720p                     real 720p render (all DRS tiers rewritten)
+  AstroBot-NonRT-720p               faster lighting + real 720p render
+  AstroBot-504p                     real 504p render (all DRS tiers rewritten)
+  AstroBot-NonRT-504p               faster lighting + real 504p render
 
 Usage: patch_game.py --run Build/RunHybrid [--patches Source/game-patches]
 """
@@ -32,7 +36,61 @@ GENERATED_VARIANTS = (
     "AstroBot-NonRT-Ultrawide",
     "AstroBot-NonRT-SoftAssert",
     "AstroBot-NonRT-Ultrawide-SoftAssert",
+    "AstroBot-720p",
+    "AstroBot-NonRT-720p",
+    "AstroBot-504p",
+    "AstroBot-NonRT-504p",
 )
+
+# Real 720p render: rewrite every DRS tier's dimensions to 1280x720.
+# 504p (896x504) is the same mechanism one step down: the largest 16:9 size
+# below 720p that keeps the game's 64x8 block alignment (896/64=14, 504/8=63;
+# exact 960x540 is not 8-aligned and is not offered).
+# Ported from AstroHybrid.App RenderResolutionPatcher.InternalSizeSites (PR #231):
+# the same 6 signatures, match counts and immediate slots, verified present in
+# the Linux relinked ELF. 1280x720 satisfies the game's 64x8 block alignment.
+# Rewriting all tiers (instead of the DRS index) means any tier the game picks
+# renders at 720p; the temporal output/history stay under the game's control.
+TIER720P_WIDTH = 1280
+TIER720P_HEIGHT = 720
+TIER504P_WIDTH = 896
+TIER504P_HEIGHT = 504
+TIER720P_SITES = (
+    # (name, signature hex, expected matches, width slots, height slots)
+    ("return switch cases 0, 3 and 4",
+     "C70780070000C70638040000C3C707000D0000C70650070000C3C707000F0000C70670080000C3",
+     2, (2, 15, 28), (8, 21, 34)),
+    ("jump switch cases 0, 3 and 4",
+     "C70780070000C70638040000EB1AC707000D0000C70650070000EB0CC707000F0000C70670080000",
+     1, (2, 16, 30), (8, 22, 36)),
+    ("return switch cases 1 and 2",
+     "486304814801C8FFE0C70780090000C70658050000C3",
+     2, (11,), (17,)),
+    ("jump switch cases 1 and 2",
+     "486304814801C8FFE0C70780090000C70658050000EB5D",
+     1, (11,), (17,)),
+    ("tier width tables",
+     "800700008009000080090000000D0000000F0000",
+     3, (0, 4, 8, 12, 16), ()),
+    ("tier height tables",
+     "3804000058050000580500005007000070080000",
+     3, (), (0, 4, 8, 12, 16)),
+)
+
+
+def tier720p_patches(width: int = TIER720P_WIDTH,
+                     height: int = TIER720P_HEIGHT) -> list[tuple[str, bytes, bytes]]:
+    """Build the (name, original, patched) tier rewrites for a target size."""
+    patches: list[tuple[str, bytes, bytes]] = []
+    for name, hex_sig, _count, w_slots, h_slots in TIER720P_SITES:
+        original = bytes.fromhex(hex_sig)
+        patched = bytearray(original)
+        for slot in w_slots:
+            patched[slot:slot + 4] = width.to_bytes(4, "little")
+        for slot in h_slots:
+            patched[slot:slot + 4] = height.to_bytes(4, "little")
+        patches.append((f"720p {name}", original, bytes(patched)))
+    return patches
 
 # (name, original hex, patched hex) ported from AstroHybrid.App/Services/GameSetup.cs.
 SOFT_ASSERT = (
@@ -101,6 +159,29 @@ def load_toml_patches(directory: Path, names: list[str]) -> list[tuple[str, byte
     return patches
 
 
+def check_tier720p_counts(source: bytes | bytearray | Path, label: str) -> bool:
+    """Require the exact tier-site match counts (Windows launcher contract).
+
+    Accepts a buffer or a path to an executable. Logs and returns False on any
+    mismatch instead of writing a half-patched variant.
+    """
+    if isinstance(source, Path):
+        try:
+            data = source.read_bytes()
+        except OSError as exc:
+            log(f"==   {label}: cannot read {source}: {exc}; variant skipped")
+            return False
+    else:
+        data = bytes(source)
+    ok = True
+    for name, hex_sig, count, _w, _h in TIER720P_SITES:
+        found = data.count(bytes.fromhex(hex_sig))
+        if found != count:
+            log(f"==   {label}: '{name}' found {found} time(s), expected {count}; variant skipped")
+            ok = False
+    return ok
+
+
 def write_variant(run: Path, base: bytes | bytearray, patches, label: str, written: list[str]) -> bytearray | None:
     buffer = bytearray(base)
     for name, original, patched in patches:
@@ -158,6 +239,8 @@ def main(argv: list[str]) -> int:
         "nonTiledLighting": False,
         "ultrawide": False,
         "softAssert": False,
+        "render720p": False,
+        "render504p": False,
         "variants": written,
     }
 
@@ -174,6 +257,19 @@ def main(argv: list[str]) -> int:
     ultra_patch = [(ULTRAWIDE[0], bytes.fromhex(ULTRAWIDE[1]), bytes.fromhex(ULTRAWIDE[2]))]
     if write_variant(run, base, ultra_patch, "Ultrawide", written) is not None:
         features["ultrawide"] = True
+
+    # Real 720p render (all DRS tiers rewritten to 1280x720). Written before
+    # faster lighting mutates the shared base buffer, like Ultrawide above.
+    size720 = tier720p_patches()
+    if check_tier720p_counts(base, "720p"):
+        if write_variant(run, base, size720, "720p", written) is not None:
+            features["render720p"] = True
+
+    # Real 504p render (all DRS tiers rewritten to 896x504). Same constraints.
+    size504 = tier720p_patches(TIER504P_WIDTH, TIER504P_HEIGHT)
+    if check_tier720p_counts(base, "504p"):
+        if write_variant(run, base, size504, "504p", written) is not None:
+            features["render504p"] = True
 
     # Faster lighting (non-tiled renderer + GI probes off).
     if lighting:
@@ -199,6 +295,14 @@ def main(argv: list[str]) -> int:
         del nonrt, base
         if nonrt_ultra is not None:
             write_variant(run, nonrt_ultra, soft_patch, "NonRT-Ultrawide-SoftAssert", written)
+        if check_tier720p_counts(run / "AstroBot-NonRT", "NonRT-720p"):
+            nonrt_720p = write_variant(run, (run / "AstroBot-NonRT").read_bytes(), size720, "NonRT-720p", written)
+            if nonrt_720p is not None:
+                features["render720p"] = True
+        if check_tier720p_counts(run / "AstroBot-NonRT", "NonRT-504p"):
+            nonrt_504p = write_variant(run, (run / "AstroBot-NonRT").read_bytes(), size504, "NonRT-504p", written)
+            if nonrt_504p is not None:
+                features["render504p"] = True
 
     # The launcher selects variants by file existence. A previous installation
     # must not leave an old executable selectable if its signature no longer matches.
